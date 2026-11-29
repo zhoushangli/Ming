@@ -1,6 +1,6 @@
 <Project>
   <PropertyGroup>
     <MingSdkPackageId>Ming.NET.Sdk</MingSdkPackageId>
-    <MingSdkPackageVersion>0.1.2</MingSdkPackageVersion>
+    <MingSdkPackageVersion>0.1.3</MingSdkPackageVersion>
   </PropertyGroup>
 </Project>
