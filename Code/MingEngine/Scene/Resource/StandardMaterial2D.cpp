@@ -9,9 +9,6 @@ StandardMaterial2D::StandardMaterial2D()
 {
 	m_shaderResource = CreateRef<ShaderResource>();
 	m_shaderResource->SetUniforms(BuiltinShaders::GetMaterialUniforms(true));
-	m_blendMode = BlendMode::ALPHA;
-	m_depthMode = DepthMode::READ_ONLY_ALWAYS;
-	m_rasterizerMode = RasterizerMode::SOLID_CULL_NONE;
 	m_samplerMode = SamplerMode::BILINEAR_CLAMP;
 }
 
@@ -28,11 +25,6 @@ void StandardMaterial2D::BindMethods()
 	ClassDatabase::BindMethod("SetTint", &StandardMaterial2D::SetTint, { "value" });
 	ClassDatabase::BindMethod("GetTint", &StandardMaterial2D::GetTint, {});
 	ADD_PROPERTY(PropertyInfo(Variant::Type::Color, "tint", PropertyInfo::Hint::None, "", PropertyInfo::UsageFlags::Default), "SetTint", "GetTint");
-
-	ClassDatabase::BindMethod("SetBlendMode", &StandardMaterial2D::SetBlendMode, { "value" });
-	ClassDatabase::BindMethod("GetBlendMode", &StandardMaterial2D::GetBlendMode, {});
-	ADD_GROUP("Render State");
-	ADD_PROPERTY(PropertyInfo(Variant::Type::Int, "blend_mode", PropertyInfo::Hint::Enum, "Alpha:0,Additive:1,Opaque:2", PropertyInfo::UsageFlags::Default), "SetBlendMode", "GetBlendMode");
 
 	ClassDatabase::BindMethod("SetTextureFilter", &StandardMaterial2D::SetTextureFilter, { "value" });
 	ClassDatabase::BindMethod("GetTextureFilter", &StandardMaterial2D::GetTextureFilter, {});

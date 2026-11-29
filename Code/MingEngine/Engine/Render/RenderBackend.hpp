@@ -3,14 +3,19 @@
 #include "MingEngine/Core/Math/IntVec2.hpp"
 #include "MingEngine/Engine/Render/RenderTypes.hpp"
 
+#include "MingEngine/Core/Render/RID.hpp"
+
 #include <string>
 
 class Projection;
-class GPUTexture;
-class Shader;
+struct TextureData;
+struct ShaderData;
 class VertexBuffer;
 class IndexBuffer;
 class ConstantBuffer;
+
+ShaderData* ResolveShader(RID shader);
+TextureData* ResolveTexture(RID texture);
 
 struct Color;
 
@@ -34,21 +39,21 @@ public:
 	virtual void DrawVertexBuffer(VertexBuffer* buffer)                                = 0;
 	virtual void DrawIndexedVertexBuffer(VertexBuffer* vertices, IndexBuffer* indices) = 0;
 
-	virtual void BindTexture(GPUTexture* texture, unsigned int slot)  = 0;
+	virtual void BindTexture(TextureData* texture, unsigned int slot)  = 0;
 	virtual void BindSampler(SamplerMode mode, unsigned int slot = 0) = 0;
-	virtual void BindShader(Shader* shader)                           = 0;
+	virtual void BindShader(ShaderData* shader)                           = 0;
 
 	virtual void            BindConstantBuffer(ConstantBuffer* buffer, int slot)     = 0;
 	virtual ConstantBuffer* GetBuiltinConstantBuffer(BuiltinConstantBufferType type) = 0;
 
-	virtual Shader* CreateShader(std::string const& name, std::string const& source, std::string const& sourcePath) = 0;
+	virtual ShaderData* CreateShader(std::string const& name, std::string const& source, std::string const& sourcePath) = 0;
 
-	virtual GPUTexture* CreateGPUTexture(
+	virtual TextureData* CreateGPUTexture(
 		char const* name, IntVec2 dimensions, int bytesPerTexel, uint8_t const* data) = 0;
 
-	virtual GPUTexture* CreateRenderTargetTexture(char const* name, IntVec2 dimensions) = 0;
-	virtual GPUTexture* CreateDepthStencilTexture(char const* name, IntVec2 dimensions) = 0;
-	virtual void        DestroyTexture(GPUTexture* texture)                             = 0;
+	virtual TextureData* CreateRenderTargetTexture(char const* name, IntVec2 dimensions) = 0;
+	virtual TextureData* CreateDepthStencilTexture(char const* name, IntVec2 dimensions) = 0;
+	virtual void        DestroyTexture(TextureData* texture)                             = 0;
 
 	virtual VertexBuffer* CreateVertexBuffer(unsigned int size, unsigned int stride)                   = 0;
 	virtual VertexBuffer* CreateVertexBuffer(void const* data, unsigned int size, unsigned int stride) = 0;
@@ -65,16 +70,31 @@ public:
 	virtual void SetViewport(IntVec2 dimensions, IntVec2 topLeft = IntVec2::Zero) = 0;
 	virtual void ResizeBackBuffer(IntVec2 dimensions)                             = 0;
 
-	virtual void ClearRenderTarget(GPUTexture* target, Color const& color) = 0;
-	virtual void ClearDepthStencil(GPUTexture* depth)                      = 0;
+	virtual void ClearRenderTarget(TextureData* target, Color const& color) = 0;
+	virtual void ClearDepthStencil(TextureData* depth)                      = 0;
 
-	virtual void BindRenderTargets(GPUTexture* color, GPUTexture* depth, GPUTexture* normal) = 0;
-	virtual void BindRenderTarget(GPUTexture* color, GPUTexture* depth = nullptr)            = 0;
+	virtual void BindRenderTargets(TextureData* color, TextureData* depth, TextureData* normal) = 0;
+	virtual void BindRenderTarget(TextureData* color, TextureData* depth = nullptr)            = 0;
 
-	virtual void BindPostProcessInputs(GPUTexture* color, GPUTexture* depth, GPUTexture* normal) = 0;
-	virtual void DrawFullscreenTriangle(Shader* shader, wchar_t const* eventName)                = 0;
+	virtual void BindPostProcessInputs(TextureData* color, TextureData* depth, TextureData* normal) = 0;
+	virtual void DrawFullscreenTriangle(ShaderData* shader, wchar_t const* eventName)                = 0;
 	virtual void UnbindAllShaderResourceViews()                                                  = 0;
 	virtual void BindBackBuffer()                                                                = 0;
+
+	void BindTexture(RID texture, unsigned int slot) { BindTexture(ResolveTexture(texture), slot); }
+	void BindRenderTarget(RID color, RID depth = RID::Invalid) { BindRenderTarget(ResolveTexture(color), ResolveTexture(depth)); }
+	void BindRenderTargets(RID color, RID depth, RID normal) { BindRenderTargets(ResolveTexture(color), ResolveTexture(depth), ResolveTexture(normal)); }
+	void BindPostProcessInputs(RID color, RID depth, RID normal) { BindPostProcessInputs(ResolveTexture(color), ResolveTexture(depth), ResolveTexture(normal)); }
+	void ClearRenderTarget(RID target, Color const& color) { ClearRenderTarget(ResolveTexture(target), color); }
+	void ClearDepthStencil(RID target) { ClearDepthStencil(ResolveTexture(target)); }
+	void DrawFullscreenTriangle(RID shader, wchar_t const* eventName)
+	{
+		ShaderData* data = ResolveShader(shader);
+		if (data != nullptr)
+		{
+			DrawFullscreenTriangle(data, eventName);
+		}
+	}
 
 	template <typename T>
 	void UpdateConstantBuffer(ConstantBuffer* buffer, T const& data)

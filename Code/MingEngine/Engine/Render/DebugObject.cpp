@@ -5,6 +5,8 @@
 #include "MingEngine/Engine/Render/BitmapFont.hpp"
 #include "MingEngine/Engine/Render/BuiltinShaders.hpp"
 #include "MingEngine/Engine/Render/Renderer.hpp"
+#include "MingEngine/Engine/Application/Engine.hpp"
+#include "MingEngine/Engine/Render/RenderServer.hpp"
 #include "MingEngine/Engine/Render/VertexBuffer.hpp"
 
 using namespace Math;
@@ -49,7 +51,7 @@ DebugObject& DebugObject::operator=(DebugObject&& other) noexcept
 	m_shaderResource  = std::move(other.m_shaderResource);
 
 	other.vertexBuffer = nullptr;
-	other.m_texture    = nullptr;
+	other.m_texture    = RID::Invalid;
 	return *this;
 }
 
@@ -146,7 +148,7 @@ bool DebugObject::IsScreenObject() const
 
 void DebugObject::UpdateRenderData(Renderer& renderer, BitmapFont* font, int messageLine)
 {
-	m_texture        = nullptr;
+	m_texture        = RID::Invalid;
 	m_shaderResource = IsScreenObject()
 						   ? renderer.GetBuiltinShaderResource("DefaultUI", BuiltinShaders::DefaultUI)
 						   : renderer.GetBuiltinShaderResource("DefaultUnlit", BuiltinShaders::DefaultUnlit);
@@ -215,17 +217,18 @@ void DebugObject::UpdateRenderData(Renderer& renderer, BitmapFont* font, int mes
 RenderRequest DebugObject::SubmitRenderRequest() const
 {
 	RenderRequest request;
+	MaterialData material;
+	ShaderConfig config;
 	request.m_pass           = IsScreenObject() ? RenderRequestPass::UI : RenderRequestPass::Opaque;
 	request.m_modelToWorld   = Matrix4x4::Identity;
-	request.m_tint           = Color::White;
+	material.m_tint           = Color::White;
 	request.m_vertexBuffer   = vertexBuffer;
 	request.m_indexBuffer    = nullptr;
-	request.m_shader         = m_shaderResource.IsValid() ? m_shaderResource->GetShader() : nullptr;
-	request.m_blendMode      = BlendMode::ALPHA;
-	request.m_depthMode      = IsScreenObject() ? DepthMode::READ_ONLY_ALWAYS
+	config.m_blendMode      = BlendMode::ALPHA;
+	config.m_depthMode      = IsScreenObject() ? DepthMode::READ_ONLY_ALWAYS
 												: (mode == DebugRenderMode::USE_DEPTH ? DepthMode::READ_WRITE_LESS_EQUAL
 																					  : DepthMode::DISABLED);
-	request.m_rasterizerMode = RasterizerMode::SOLID_CULL_NONE;
+	config.m_rasterizerMode = RasterizerMode::SOLID_CULL_NONE;
 	switch (type)
 	{
 	case DebugObjectType::WORLD_WIRE_SPHERE:
@@ -233,17 +236,18 @@ RenderRequest DebugObject::SubmitRenderRequest() const
 	case DebugObjectType::WORLD_WIRE_CAPSULE:
 	case DebugObjectType::WORLD_WIRE_ARROW:
 	case DebugObjectType::WORLD_WIRE_AABB:
-		request.m_rasterizerMode = RasterizerMode::WIREFRAME_CULL_NONE;
+		config.m_rasterizerMode = RasterizerMode::WIREFRAME_CULL_NONE;
 		break;
 	default:
 		break;
 	}
 
-	request.m_samplerMode = m_texture != nullptr ? SamplerMode::BILINEAR_CLAMP : SamplerMode::POINT_CLAMP;
-	if (m_texture != nullptr)
-	{
-		request.m_textures[0] = m_texture;
-	}
+	bool screen = IsScreenObject();
+	auto shader = g_engine->m_renderServer->GetBuiltinShaderResource(screen ? "DebugUI" : "DebugUnlit",
+		screen ? BuiltinShaders::DefaultUI : BuiltinShaders::DefaultUnlit, config);
+	material.m_shader = shader->GetShaderRID();
+	material.m_textures.push_back({0, m_texture, m_texture.IsValid() ? SamplerMode::BILINEAR_CLAMP : SamplerMode::POINT_CLAMP});
+	request.m_material = g_engine->m_renderServer->MaterialCreateTransient(material);
 
 	return request;
 }

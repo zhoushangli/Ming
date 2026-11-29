@@ -8,6 +8,8 @@
 #include "MingEngine/Scene/Resource/MeshResource.hpp"
 #include "MingEngine/Scene/Resource/ShaderResource.hpp"
 
+#include <map>
+#include <unordered_map>
 #include <string>
 #include <string_view>
 
@@ -31,6 +33,16 @@ public:
 
 	void Render();
 
+	RID PrepareMaterial(MaterialResource& material);
+	MaterialData* GetMaterialData(RID material);
+	RID MaterialCreateTransient(MaterialData const& data);
+	ShaderData* GetShaderData(RID shader);
+	TextureData* GetTextureData(RID texture);
+	RID TextureRegister(TextureData* data);
+	void ShaderFree(RID shader);
+	void ShaderReplace(RID shader, RID replacement);
+	void MaterialFree(RID material);
+
 #pragma region Canvas API
 
 	RID  CanvasItemCreate();
@@ -40,6 +52,8 @@ public:
 	void CanvasItemSetPosition(RID item, Vector2 const& position);
 	void CanvasItemSetVisible(RID item, bool visible);
 	void CanvasItemSetMaterial(RID item, Ref<MaterialResource> const& material);
+	void CanvasItemSetTextureFilter(RID item, TextureFilter filter);
+	void CanvasItemSetTextureRepeat(RID item, TextureRepeat repeat);
 	void CanvasItemSetClip(RID item, bool enabled, Vector2 const& size);
 	void CanvasItemSetChildrenClip(RID item, bool enabled, Vector2 const& size);
 	void CanvasItemAddViewportRect(RID item, RID viewport, Rect2 const& rect);
@@ -48,13 +62,9 @@ public:
 	void CanvasItemAddRect(RID item, AABB2 const& rect, Color const& color);
 	void CanvasItemAddTriangles(RID item, std::vector<Vertex> const& vertices);
 	void CanvasItemAddTextureRect(
-		RID                         item,
-		Ref<TextureResource> const& texture,
-		Rect2 const&                rect,
-		bool                        isTiling = false,
-		Color const&                color    = Color::White);
+		RID item, RID texture, Rect2 const& rect, bool isTiling = false, Color const& color = Color::White);
 	void CanvasItemAddTextureRectRegion(
-		RID item, Ref<TextureResource> const& texture, Rect2 const& rect, Rect2 const& sourceRect, Color const& color);
+		RID item, RID texture, Rect2 const& rect, Rect2 const& sourceRect, Color const& color);
 
 #pragma endregion
 
@@ -95,6 +105,7 @@ public:
 	void ViewportSetResolution(RID viewport, IntVec2 size);
 	void ViewportSetClearColor(RID viewport, Color color);
 	void ViewportBeginFrame(RID viewport);
+	void ViewportSetPostProcessChain(RID viewport, PostProcessChain const& chain);
 
 	// Camera binding:
 	// 1) Camera3D binds itself on EnterTree and clears on ExitTree.
@@ -103,7 +114,7 @@ public:
 	void ViewportFreeCamera(RID viewport, RID camera);
 
 	void        ViewportSubmitRenderRequest(RID viewport, RenderRequest const& request);
-	GPUTexture* ViewportGetTexture(RID viewport) const;
+	RID ViewportGetTexture(RID viewport) const;
 	void        ViewportSetScenario(RID viewport, RID scenario);
 	void        ViewportSetPresentToScreen(RID viewport, bool presentToScreen);
 
@@ -125,12 +136,13 @@ public:
 #pragma region Texture API
 
 	// Texture registration:
-	// 1) TextureCreate() uploads the CPU image and owns the GPUTexture until TextureFree().
-	// 2) TextureRefresh() rebuilds the GPUTexture of an existing RID, so meshes keep sampling it.
+	// 1) TextureCreate() uploads the CPU image and owns the TextureData until TextureFree().
+	// 2) TextureRefresh() rebuilds the TextureData of an existing RID, so meshes keep sampling it.
 	// 3) One TextureResource registers once, no matter how many meshes reference it.
 	RID  TextureCreate(TextureResource const& textureResource);
 	void TextureFree(RID texture);
-	void TextureRefresh(RID texture, TextureResource const& textureResource);
+	bool TextureRefresh(RID texture, TextureResource const& textureResource);
+	RID TextureCreateRenderTarget(char const* name, IntVec2 dimensions);
 
 #pragma endregion
 
@@ -165,9 +177,9 @@ public:
 
 #pragma endregion
 
-	Shader* CreateShader(std::string const& name, std::string const& source, std::string const& sourcePath = {});
+	RID CreateShader(std::string const& name, std::string const& source, std::string const& sourcePath = {}, ShaderConfig config = {});
 
-	Ref<ShaderResource> GetBuiltinShaderResource(std::string const& name, std::string_view source);
+	Ref<ShaderResource> GetBuiltinShaderResource(std::string const& name, std::string_view source, ShaderConfig config = {});
 
 	// Default resources every system can fall back to; created by Startup() and released before the Renderer.
 	// e.g. meshes without a material draw with the default material, requests without a shader use the default unlit
@@ -175,9 +187,9 @@ public:
 	Ref<ShaderResource>   GetDefaultLitShaderResource() const;
 	Ref<MaterialResource> GetDefaultMaterialResource() const;
 
-	GPUTexture* CreateGPUTexture(char const* name, IntVec2 dimensions, int bytesPerTexel, uint8_t const* data);
+	RID CreateGPUTexture(char const* name, IntVec2 dimensions, int bytesPerTexel, uint8_t const* data);
 
-	void DestroyTexture(GPUTexture* texture);
+	void DestroyTexture(RID texture);
 
 	VertexBuffer* CreateVertexBuffer(unsigned int size, unsigned int stride);
 	VertexBuffer* CreateVertexBuffer(void const* data, unsigned int size, unsigned int stride);
@@ -197,10 +209,6 @@ private:
 	void          PrepareViewportData(ViewportData* viewportData);
 	RenderRequest BuildInstance3DRenderRequest(Instance3D const* instance);
 
-	// Fill shader, textures, tint, constants and draw states of one request from a material.
-	// e.g. BuildInstance3DRenderRequest() calls it with the mesh material or the default material
-	void ApplyMaterialToRequest(MaterialResource& materialResource, RenderRequest& request);
-
 	// GPU buffer registrations stay private because only MeshCreate()/MeshFree() use them.
 	RID  RegisterVertexBuffer(VertexBuffer* vertexBuffer);
 	void FreeVertexBuffer(RID vertexBuffer);
@@ -210,7 +218,6 @@ private:
 	// Rebuild the GPU resources a registration owns from the CPU data of its resource.
 	// e.g. MeshCreate() and MeshRefresh() both go through PrepareMeshData()
 	bool PrepareMeshData(MeshData& data, MeshResource const& meshResource);
-	bool PrepareTextureData(TextureData& data, TextureResource const& textureResource);
 
 	void PrepareCanvasLayerRequests(RID layer, RID viewport, ViewportData* viewportData);
 	void PrepareCanvasItemRequests(
@@ -218,7 +225,9 @@ private:
 		RID            viewport,
 		ViewportData*  viewportData,
 		Vector2 const& parentPosition,
-		AABB2 const*   parentClip = nullptr);
+		AABB2 const*   parentClip = nullptr,
+		TextureFilter parentFilter = TextureFilter::Inherit,
+		TextureRepeat parentRepeat = TextureRepeat::Inherit);
 
 private:
 	Renderer*         m_renderer             = nullptr;
@@ -237,6 +246,11 @@ private:
 	RIDOwner<VertexBufferData> m_vertexBufferOwner;
 	RIDOwner<IndexBufferData>  m_indexBufferOwner;
 	RIDOwner<TextureData>      m_textureOwner;
+	RIDOwner<MaterialData> m_materialOwner;
+	RIDOwner<ShaderData> m_shaderOwner;
+	std::map<RID, ObjectID> m_materialSources;
+	std::vector<RID> m_transientMaterials;
+	std::unordered_map<std::string, Ref<ShaderResource>> m_builtinShaderResources;
 	RIDOwner<ScenarioData>     m_scenarioOwner;
 	RIDOwner<Instance3D>       m_instanceOwner;
 	RIDOwner<ViewportData>     m_viewportOwner;

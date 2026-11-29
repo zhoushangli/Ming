@@ -42,6 +42,11 @@ public:
 	void SetMaterial(Ref<MaterialResource> const& material);
 	Ref<MaterialResource> GetMaterial() const { return m_material; }
 
+	void SetTextureFilter(TextureFilter value);
+	TextureFilter GetTextureFilter() const { return m_textureFilter; }
+	void SetTextureRepeat(TextureRepeat value);
+	TextureRepeat GetTextureRepeat() const { return m_textureRepeat; }
+
 	void QueueRedraw();
 	void SetCanvasClip(bool enabled, Vector2 const& size);
 	void SetChildrenClip(bool enabled, Vector2 const& size);
@@ -76,6 +81,9 @@ private:
 	bool m_redrawPending = true;
 
 	Ref<MaterialResource> m_material;
+
+	TextureFilter m_textureFilter = TextureFilter::Inherit;
+	TextureRepeat m_textureRepeat = TextureRepeat::Inherit;
 
 	RID m_canvasItemRID  = RID::Invalid;
 	RID m_canvasLayerRID = RID::Invalid;

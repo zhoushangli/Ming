@@ -70,6 +70,12 @@ Texture2D DiffuseTexture : register(t0);
 // Read-only: sampler bound by the material drawing path.
 // e.g. DiffuseTexture.Sample(DiffuseSampler, f.uv)
 SamplerState DiffuseSampler : register(s0);
+// Fixed sampling states, independent of material and CanvasItem sampling settings.
+// e.g. DiffuseTexture.Sample(BilinearWrapSampler, f.uv * 4.0)
+SamplerState PointClampSampler : register(s12);
+SamplerState BilinearClampSampler : register(s13);
+SamplerState PointWrapSampler : register(s14);
+SamplerState BilinearWrapSampler : register(s15);
 #endif
 
 #endif

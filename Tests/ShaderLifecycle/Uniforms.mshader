@@ -1,4 +1,5 @@
 shader_type spatial;
+render_mode cull_disabled;
 
 group_uniforms Shape;
 uniform float height : hint_range(-2, 2);

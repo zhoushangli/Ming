@@ -35,16 +35,16 @@ public:
 	void RenderViewport(ViewportData* viewport, CameraData* camera);
 	void ResizeViewport(ViewportData* viewport, IntVec2 dimensions);
 	void DestroyViewportResources(ViewportData* viewport);
-	void CopyTextureToBackBuffer(GPUTexture* colorTexture);
+	void CopyTextureToBackBuffer(RID colorTexture);
 
-	Shader* CreateShader(
+	ShaderData* CreateShader(
 		std::string const& shaderName, std::string const& shaderSource, std::string const& shaderSourcePath = {});
-	Ref<ShaderResource> GetBuiltinShaderResource(std::string const& shaderName, std::string_view shaderSource);
+	Ref<ShaderResource> GetBuiltinShaderResource(std::string const& shaderName, std::string_view shaderSource, ShaderConfig config = {});
 
-	GPUTexture* CreateGPUTexture(char const* name, IntVec2 dimensions, int bytesPerTexel, uint8_t const* texelData);
-	GPUTexture* CreateRenderTargetTexture(char const* name, IntVec2 dimensions);
-	GPUTexture* CreateDepthStencilTexture(char const* name, IntVec2 dimensions);
-	void        DestroyTexture(GPUTexture* texture);
+	RID CreateGPUTexture(char const* name, IntVec2 dimensions, int bytesPerTexel, uint8_t const* texelData);
+	RID CreateRenderTargetTexture(char const* name, IntVec2 dimensions);
+	RID CreateDepthStencilTexture(char const* name, IntVec2 dimensions);
+	void        DestroyTexture(RID texture);
 
 	VertexBuffer*   CreateVertexBuffer(const unsigned int size, unsigned int stride);
 	VertexBuffer*   CreateVertexBuffer(void const* data, const unsigned int byteSize, unsigned int stride);
@@ -83,11 +83,10 @@ private:
 	ConstantBuffer* m_materialParameterBuffer         = nullptr;
 	unsigned int    m_materialParameterBufferCapacity = 0;
 
-	Ref<ShaderResource>                                  m_postProcessCopyShaderResource;
-	std::unordered_map<std::string, Ref<ShaderResource>> m_builtinShaderResources;
+	RID m_postProcessCopyShader = RID::Invalid;
+	RID m_defaultWhiteTexture = RID::Invalid;
+	RID m_defaultMagentaTexture = RID::Invalid;
+	RID m_defaultNormalTexture = RID::Invalid;
+	RID m_defaultSGETexture = RID::Invalid;
 
-	GPUTexture* m_defaultWhiteTexture   = nullptr;
-	GPUTexture* m_defaultMagentaTexture = nullptr;
-	GPUTexture* m_defaultNormalTexture  = nullptr;
-	GPUTexture* m_defaultSGETexture     = nullptr;
 };

@@ -1,3 +1,6 @@
+#include "MingEngine/Editor/UI/Inspector/EditorInspector.hpp"
+#include "MingEngine/Editor/UI/Inspector/InspectorPropertyResource.hpp"
+#include "MingEngine/Scene/GUI/ThemeDatabase.hpp"
 #include "MingEngine/Scene/Resource/StandardMaterial2D.hpp"
 #include "MingEngine/Scene/Resource/StandardMaterial3D.hpp"
 #define NOMINMAX
@@ -13,7 +16,7 @@
 #include "MingEngine/Core/IO/ResourceImporter.hpp"
 #include "MingEngine/Core/IO/ResourceLoader.hpp"
 #include "MingEngine/Core/IO/ResourceSaver.hpp"
-#include "MingEngine/Engine/Render/GPUTexture.hpp"
+#include "MingEngine/Engine/Render/SpriteSheet.hpp"
 #include <d3d11.h>
 #undef GetClassName
 #include "MingEngine/Core/IO/ResourceFormatText.hpp"
@@ -175,7 +178,7 @@ Node* FindNamed(Node* node, String const& name)
 void CaptureMaterialFrame(Engine& engine, std::string const& path)
 {
 	auto* viewport = static_cast<Viewport*>(engine.m_sceneSystem->GetSceneTree()->GetRoot());
-	auto* texture  = engine.m_renderServer->ViewportGetTexture(viewport->GetViewportRID());
+	auto* texture  = engine.m_renderServer->GetTextureData(engine.m_renderServer->ViewportGetTexture(viewport->GetViewportRID()));
 	Check(texture != nullptr, "rendered viewport texture exists");
 	ID3D11Resource* resource = nullptr;
 	texture->GetShaderResourceView()->GetResource(&resource);
@@ -221,7 +224,7 @@ void CaptureMaterialFrame(Engine& engine, std::string const& path)
 Color ReadCanvasPixel(App& app, Viewport* viewport, int x, int y)
 {
 	app.RunFrame();
-	GPUTexture* texture = app.GetEngine()->m_renderServer->ViewportGetTexture(viewport->GetViewportRID());
+	TextureData* texture = app.GetEngine()->m_renderServer->GetTextureData(app.GetEngine()->m_renderServer->ViewportGetTexture(viewport->GetViewportRID()));
 	Check(texture != nullptr, "sampling viewport has a rendered texture");
 	ID3D11Resource* resource = nullptr;
 	texture->GetShaderResourceView()->GetResource(&resource);
@@ -453,6 +456,26 @@ void VerifyCanvasSampling(App& app)
 	material->SetTextureFilter(TextureFilter::Linear);
 	pixel = ReadCanvasPixel(app, viewport, 12, 8);
 	Check(pixel.r > 80.f / 255.f && pixel.b > 20.f / 255.f, "material edits affect existing draw commands");
+	first->SetTextureFilter(TextureFilter::Nearest);
+	pixel = ReadCanvasPixel(app, viewport, 12, 8);
+	Check(pixel.r > 240.f / 255.f && pixel.b < 10.f / 255.f, "Canvas child inherits explicit parent filter without inheriting material tint");
+	nearest->SetTextureFilter(TextureFilter::Linear);
+	pixel = ReadCanvasPixel(app, viewport, 12, 8);
+	Check(pixel.r > 80.f / 255.f && pixel.b > 20.f / 255.f, "explicit child filter overrides parent filter");
+	auto* middle = MemNew<Control>();
+	first->AddNode(middle);
+	nearest->Reparent(middle);
+	nearest->SetTextureFilter(TextureFilter::Inherit);
+	pixel = ReadCanvasPixel(app, viewport, 12, 8);
+	Check(pixel.r > 240.f / 255.f && pixel.b < 10.f / 255.f, "filter inheritance passes through an unspecified intermediate CanvasItem");
+	auto* alternate = MemNew<Control>();
+	alternate->SetTextureFilter(TextureFilter::Linear);
+	viewport->AddNode(alternate);
+	nearest->Reparent(alternate);
+	pixel = ReadCanvasPixel(app, viewport, 12, 8);
+	Check(pixel.r > 80.f / 255.f && pixel.b > 20.f / 255.f, "reparenting uses the new parent sampling override");
+	nearest->Reparent(first);
+	first->SetTextureFilter(TextureFilter::Inherit);
 	material->SetTextureFilter(TextureFilter::Nearest);
 	nearest->SetStretchMode(TextureRect::StretchMode::Tile);
 	material->SetTextureRepeat(TextureRepeat::Enabled);
@@ -461,6 +484,16 @@ void VerifyCanvasSampling(App& app)
 	material->SetTextureRepeat(TextureRepeat::Disabled);
 	pixel = ReadCanvasPixel(app, viewport, 4, 8);
 	Check(pixel.b > 240.f / 255.f && pixel.r < 10.f / 255.f, "disabled repeat clamps tiled UVs");
+	first->SetTextureRepeat(TextureRepeat::Enabled);
+	pixel = ReadCanvasPixel(app, viewport, 4, 8);
+	Check(pixel.r > 240.f / 255.f && pixel.b < 10.f / 255.f, "repeat inherits independently of filter and overrides material clamp");
+	Check(material->GetTextureRepeat() == TextureRepeat::Disabled && material->GetTextureFilter() == TextureFilter::Nearest,
+		"Canvas sampling overrides leave shared material settings unchanged");
+	nearest->SetTextureRepeat(TextureRepeat::Disabled);
+	pixel = ReadCanvasPixel(app, viewport, 4, 8);
+	Check(pixel.b > 240.f / 255.f && pixel.r < 10.f / 255.f, "explicit child repeat overrides parent repeat");
+	first->SetTextureRepeat(TextureRepeat::Inherit);
+	nearest->SetTextureRepeat(TextureRepeat::Inherit);
 	material->SetTint(Color(1.f, 1.f, 128.f / 255.f, 1.f));
 	pixel = ReadCanvasPixel(app, viewport, 4, 8);
 	Check(pixel.b > 115.f / 255.f && pixel.b < 140.f / 255.f, "material tint multiplies command texture color");
@@ -488,6 +521,9 @@ void VerifyCanvasSampling(App& app)
 	viewportMaterial->SetTextureFilter(TextureFilter::Linear);
 	pixel = ReadCanvasPixel(app, viewport, 12, 8);
 	Check(pixel.r > 80.f / 255.f && pixel.b > 20.f / 255.f, "viewport texture supports linear sampling");
+	first->SetTextureFilter(TextureFilter::Nearest);
+	pixel = ReadCanvasPixel(app, viewport, 12, 8);
+	Check(pixel.r > 240.f / 255.f && pixel.b < 10.f / 255.f, "Viewport images use the inherited Canvas sampling override");
 	viewport->QueueFree();
 	app.RunFrame();
 }
@@ -519,11 +555,10 @@ void VerifyTextResources(App& app, std::filesystem::path const& project, EditorN
 	Check(material->GetVirtualPath() == materialPath, "loader supplies resource path");
 
 	Ref<ShaderMaterial> shaderMaterial = CreateRef<ShaderMaterial>();
-	shaderMaterial->SetBlendMode(BlendMode::ALPHA);
 	Check(ResourceSaver::Save("res://TextResources/shader.tres", shaderMaterial), "ShaderMaterial saves through the text resource writer");
 	Ref<ShaderMaterial> loadedShader(ResourceLoader::LoadUncached("res://TextResources/shader.tres"));
-	Check(loadedShader.IsValid() && !loadedShader->GetShaderResource().IsValid() && loadedShader->GetBlendMode() == BlendMode::ALPHA,
-		"ShaderMaterial preserves its concrete type and draw state");
+	Check(loadedShader.IsValid() && !loadedShader->GetShaderResource().IsValid() && !loadedShader->HasMethod("SetBlendMode"),
+		"ShaderMaterial preserves its concrete type without material render state");
 
 	std::string text;
 	std::string error;
@@ -577,6 +612,8 @@ void VerifyTextResources(App& app, std::filesystem::path const& project, EditorN
 	canvasMaterial->SetTextureRepeat(TextureRepeat::Enabled);
 	Check(ResourceSaver::Save("res://TextResources/canvas.tres", canvasMaterial), "2D material saves");
 	canvas->SetMaterial(canvasMaterial);
+	canvas->SetTextureFilter(TextureFilter::Linear);
+	canvas->SetTextureRepeat(TextureRepeat::Disabled);
 	root->AddNode(canvas);
 	Ref<PackedScene> packed = CreateRef<PackedScene>();
 	Check(packed->Pack(root) && ResourceSaver::Save("res://TextResources/shared.tscn", packed), "scene text saves node material references");
@@ -594,6 +631,8 @@ void VerifyTextResources(App& app, std::filesystem::path const& project, EditorN
 	Check(canvas != nullptr && Ref<StandardMaterial2D>(canvas->GetMaterial()).IsValid()
 		&& Ref<StandardMaterial2D>(canvas->GetMaterial())->GetTextureFilter() == TextureFilter::Nearest
 		&& Ref<StandardMaterial2D>(canvas->GetMaterial())->GetTextureRepeat() == TextureRepeat::Enabled, "CanvasItem material reference and sampling survive scene serialization");
+	Check(canvas->GetTextureFilter() == TextureFilter::Linear && canvas->GetTextureRepeat() == TextureRepeat::Disabled,
+		"Canvas sampling overrides survive scene serialization independently of material sampling");
 	MemDelete(root);
 
 	auto& inspector = editor->m_editorUI->GetPanel<InspectorPanel>();
@@ -673,7 +712,11 @@ void VerifyTextResources(App& app, std::filesystem::path const& project, EditorN
 	app.RunFrame();
 	Check(!static_cast<Control*>(FindNamed(editor->m_editorUI->GetRootControl(), "EditorTooltip"))->IsVisible(),
 		"leaving the resource action hides the tooltip");
-	Control* depthField = dynamic_cast<Control*>(FindNamed(inspector.GetContentControl(), "depth_mode"));
+	Check(FindNamed(inspector.GetContentControl(), "depth_mode") == nullptr
+		&& FindNamed(inspector.GetContentControl(), "blend_mode") == nullptr
+		&& FindNamed(inspector.GetContentControl(), "rasterizer_mode") == nullptr,
+		"material inspector excludes shader-owned render states");
+	Control* depthField = dynamic_cast<Control*>(FindNamed(inspector.GetContentControl(), "sampler_mode"));
 	Check(depthField != nullptr && depthField->GetGlobalPosition().x + depthField->GetSize().x
 		<= inspector.GetGlobalPosition().x + inspector.GetSize().x,
 		"long material enum labels do not push inspector fields beyond the panel");
@@ -789,8 +832,8 @@ void VerifyTextResources(App& app, std::filesystem::path const& project, EditorN
 	Choose(viewport, "Save");
 	Ref<ShaderMaterial> shaderCopy(ResourceLoader::LoadUncached(shaderCopyPath));
 	Check(shaderCopy.IsValid() && shaderCopy->GetShaderResource() == loadedShader->GetShaderResource()
-		&& shaderCopy->GetBlendMode() == loadedShader->GetBlendMode(),
-		"save as preserves ShaderMaterial type and state");
+		&& shaderCopy->GetSamplerMode() == loadedShader->GetSamplerMode(),
+		"save as preserves ShaderMaterial type and sampling");
 	inspector.EditResource(shaderCopy);
 	app.RunFrame();
 	app.RunFrame();
@@ -961,7 +1004,7 @@ void VerifyShaderParameters(App& app, std::filesystem::path const& project, Edit
 			&& material->GetShaderParameter("quad") == Variant(Vector4(0.3f, 0.5f, 0.7f, 1.f)), "float4 component editing is undoable");
 		app.RunFrame();
 	}
-	Node* fixedField = FindNamed(&inspector, "blend_mode");
+	Node* fixedField = FindNamed(&inspector, "sampler_mode");
 	auto* scalarField = FindNamed(&inspector, "shader_parameter/scalar");
 	spins.clear();
 	collect(scalarField);
@@ -1036,7 +1079,7 @@ void fragment(inout FragmentContext f) { f.color = float4(quad, 1.0); }
 			{ { "shader_parameter/quad", material->GetShaderParameter("quad") } })
 		&& history.CommitAction(), "shader replacement records dependent parameter state");
 	app.RunFrame();
-	Check(FindNamed(&inspector, "blend_mode") == fixedField && FindNamed(&inspector, "shader_parameter/quad") != nullptr,
+	Check(FindNamed(&inspector, "sampler_mode") == fixedField && FindNamed(&inspector, "shader_parameter/quad") != nullptr,
 		"shader revision rebuilds only dynamic fields");
 	Check(history.Undo(material->GetObjectID()) && material->GetShaderResource() == shader
 		&& material->GetShaderParameter("quad") == Variant(Vector4(0.3f, 0.5f, 0.7f, 1.f)),
@@ -1064,6 +1107,10 @@ void fragment(inout FragmentContext f) { f.color = tint * opacity * strength; }
 template <typename T>
 T* FindControl(Node* node)
 {
+	if (node == nullptr)
+	{
+		return nullptr;
+	}
 	if (auto* control = dynamic_cast<T*>(node))
 	{
 		return control;
@@ -1269,6 +1316,255 @@ void VerifyShaderHints(App& app, std::filesystem::path const& directory, EditorN
 	app.RunFrame();
 	CaptureMaterialFrame(*app.GetEngine(), (evidence / "hints-wide.ppm").string());
 	std::printf("SHADER_HINTS: PASS checks=%d\n", checks);
+}
+
+void PressNestedControl(Control* control)
+{
+	Check(control != nullptr, "nested Inspector control exists");
+	InputEvent click;
+	click.m_type = InputEventType::MouseButton;
+	click.m_mouseButton = GLFW_MOUSE_BUTTON_LEFT;
+	click.m_position = control->GetSize() * 0.5f;
+	click.m_pressed = true;
+	control->GuiInput(click);
+	click.m_pressed = false;
+	control->GuiInput(click);
+}
+
+void EnterNestedText(LineEdit* field, char const* text, LineEdit::EditEndReason reason = LineEdit::EditEndReason::Submitted)
+{
+	Check(field != nullptr, "nested text field exists");
+	field->GrabFocus();
+	field->SelectAll();
+	for (char const* c = text; *c != '\0'; ++c)
+	{
+		InputEvent input;
+		input.m_type = InputEventType::Text;
+		input.m_codepoint = *c;
+		field->GuiInput(input);
+	}
+	field->EndEditing(reason);
+}
+
+void NestedInspector(bool preview)
+{
+	std::filesystem::current_path(GetExecutableDirectory());
+	auto directory = std::filesystem::absolute("../Temporary/NestedInspectorPreview");
+	std::filesystem::create_directories(directory / "Settings" / "MingEngine");
+	_wputenv_s(L"LOCALAPPDATA", (directory / "Settings").c_str());
+	Write(directory / "Settings" / "MingEngine" / "EditorSettings.json", R"({"scale":1.0})");
+	Write(directory / "project.ming", R"({"type":"ProjectSettings","version":1,"start_scene_path":"res://main.tscn"})");
+	Write(directory / "main.tscn", "[ming_scene format=1]\n[node name=\"NestedInspector\" type=\"Node3D\" parent=\"\"]\n");
+	Write(directory / "parameters.mshader", hintShaderSource);
+	MingRunConfig config;
+	config.mode = MingRunMode::Editor;
+	config.projectPath = directory;
+	App app(config);
+	app.Startup();
+	auto* editor = EditorNode::Get();
+	Wait(app, [editor]() { return editor->HasScene() && !editor->IsCheckingProject(); }, "nested project opens");
+	auto shader = Ref<ShaderResource>(ResourceLoader::Load("res://parameters.mshader"));
+	Check(shader.IsValid(), "nested shader loads");
+	auto material = CreateRef<ShaderMaterial>();
+	material->SetName("Nested Shader Material With A Long Descriptive Name");
+	material->SetShaderResource(shader);
+	VirtualPath path("res://Materials/Nested/MaterialWithALongDescriptiveFilename.tres");
+	Check(ResourceSaver::Save(path, material), "nested material saves");
+	material->SetVirtualPath(path);
+	auto* mesh = MemNew<MeshInstance3D>();
+	mesh->SetName("NestedResourceOwner");
+	mesh->SetMaterialOverride(material);
+	editor->GetSceneTree()->GetScene()->AddNode(mesh);
+	auto* shared = MemNew<MeshInstance3D>();
+	shared->SetName("SharedResourceOwner");
+	shared->SetMaterialOverride(material);
+	editor->GetSceneTree()->GetScene()->AddNode(shared);
+	editor->GetSelection().SetSelected(mesh->GetObjectID());
+	auto& panel = editor->m_editorUI->GetPanel<InspectorPanel>();
+	app.RunFrame();
+	app.RunFrame();
+	auto* root = dynamic_cast<EditorInspector*>(panel.GetContentControl());
+	Check(root != nullptr && root->GetEditedObject() == mesh->GetObjectID(), "panel embeds object Inspector");
+	auto materialRow = [&]() { return FindNamed(root, "material_override"); };
+	auto toggleMaterial = [&]()
+	{
+		PressNestedControl(FindControl<Button>(FindNamed(materialRow(), "ResourceValue")));
+		app.RunFrame();
+	};
+	auto nestedMaterial = [&]() { return FindControl<EditorInspector>(materialRow()); };
+	Check(nestedMaterial() == nullptr, "resource starts collapsed");
+	toggleMaterial();
+	Check(nestedMaterial() != nullptr && nestedMaterial()->GetEditedObject() == material->GetObjectID(), "click expands material without changing selection");
+	auto* sub = nestedMaterial();
+	Check(panel.GetUndoHistory() == root->GetUndoHistory() && sub->GetUndoHistory() == root->GetUndoHistory(), "nested Inspector inherits root undo history");
+	auto* shaderRow = FindNamed(sub, "shader");
+	PressNestedControl(FindControl<Button>(FindNamed(shaderRow, "ResourceValue")));
+	app.RunFrame();
+	Check(FindControl<EditorInspector>(shaderRow) != nullptr
+		&& FindControl<EditorInspector>(shaderRow)->GetEditedObject() == shader->GetObjectID(), "second resource level expands without tres extension");
+	if (preview)
+	{
+		app.RunMainLoop();
+		app.Shutdown();
+		return;
+	}
+
+	glfwHideWindow(app.GetEngine()->m_windowSystem->GetGLFWWindow());
+	auto* viewport = static_cast<Viewport*>(editor->GetSceneTree()->GetRoot());
+	InputEvent focus;
+	focus.m_type = InputEventType::WindowFocus;
+	focus.m_focused = true;
+	viewport->ProcessInputEvent(focus);
+	auto history = panel.GetUndoHistory();
+	auto* opacity = FindControl<EditorSpinSlider>(FindNamed(sub, "shader_parameter/opacity"));
+	Check(opacity != nullptr, "nested dynamic numeric parameter exists");
+	PressNestedControl(opacity);
+	EnterNestedText(opacity->GetLineEdit(), "0.4");
+	Check(material->GetShaderParameter("opacity") == Variant(0.4f)
+		&& shared->GetMaterialOverride() == mesh->GetMaterialOverride(), "nested edit changes shared resource instance");
+	Check(editor->GetChecker()->IsResourceDirty(path), "nested resource edit marks actual resource dirty");
+	auto* visible = FindControl<Button>(FindNamed(FindNamed(root, "visible"), "PropertyValueArea"));
+	PressNestedControl(visible);
+	Check(!mesh->IsVisible(), "top-level property edits alongside nested resource");
+	Check(editor->GetUndoRedo().Undo(history) && mesh->IsVisible(), "undo reverses most recent top-level edit");
+	Check(editor->GetUndoRedo().Undo(history) && material->GetShaderParameter("opacity") == Variant(0.8f), "next undo reverses nested edit in same history");
+	Check(editor->GetUndoRedo().Redo(history) && material->GetShaderParameter("opacity") == Variant(0.4f), "nested redo restores value");
+	app.RunFrame();
+	PressNestedControl(opacity);
+	EnterNestedText(opacity->GetLineEdit(), "0.2", LineEdit::EditEndReason::Cancelled);
+	Check(material->GetShaderParameter("opacity") == Variant(0.4f), "nested text cancellation retains value");
+	auto dragOpacity = [&](bool accept)
+	{
+		InputEvent input;
+		input.m_type = InputEventType::MouseButton;
+		input.m_mouseButton = GLFW_MOUSE_BUTTON_LEFT;
+		input.m_pressed = true;
+		opacity->GuiInput(input);
+		input.m_type = InputEventType::MouseMotion;
+		input.m_relative = Vector2(-6.f, 0.f);
+		opacity->GuiInput(input);
+		Check(material->GetShaderParameter("opacity") != Variant(0.4f), "nested numeric drag previews resource");
+		if (accept)
+		{
+			input.m_type = InputEventType::MouseButton;
+			input.m_pressed = false;
+		}
+		else
+		{
+			input.m_type = InputEventType::Key;
+			input.m_keyCode = GLFW_KEY_ESCAPE;
+			input.m_pressed = true;
+		}
+		opacity->GuiInput(input);
+	};
+	dragOpacity(false);
+	Check(material->GetShaderParameter("opacity") == Variant(0.4f), "nested drag Escape restores original");
+	dragOpacity(true);
+	Check(editor->GetUndoRedo().Undo(history) && material->GetShaderParameter("opacity") == Variant(0.4f), "one undo restores continuous nested drag");
+	app.RunFrame();
+	Check(editor->GetChecker()->SaveResource(material), "nested edited resource saves");
+	auto saved = Ref<ShaderMaterial>(ResourceLoader::LoadUncached(path));
+	Check(saved.IsValid() && saved->GetShaderParameter("opacity") == Variant(0.4f), "nested property survives reload");
+	root->SetFilter("opacity");
+	Check(static_cast<Control*>(materialRow())->IsVisible() && static_cast<Control*>(FindNamed(sub, "shader_parameter/opacity"))->IsVisible(), "nested search preserves matching resource ancestors");
+	root->SetFilter("");
+
+	auto const uniforms = shader->GetUniforms();
+	auto expandedUniforms = uniforms;
+	expandedUniforms.push_back({});
+	expandedUniforms.back().m_name = "extra";
+	expandedUniforms.back().m_defaultValue = 0.5f;
+	shader->SetUniforms(expandedUniforms);
+	app.RunFrame();
+	Check(FindNamed(sub, "shader_parameter/extra") != nullptr
+		&& FindControl<EditorInspector>(FindNamed(sub, "shader")) != nullptr, "nested dynamic rebuild preserves static resource expansion");
+	shader->SetUniforms(uniforms);
+	app.RunFrame();
+
+	auto* picker = FindControl<ColorPickerButton>(FindNamed(sub, "shader_parameter/tint"));
+	picker->OpenPicker();
+	app.RunFrame();
+	Check(picker->IsPickerOpen(), "nested color editor opens");
+	toggleMaterial();
+	Check(nestedMaterial() == nullptr && viewport->GetGuiPopup() == nullptr, "collapse cleans child popup and controls");
+	toggleMaterial();
+	sub = nestedMaterial();
+	Check(FindControl<EditorInspector>(FindNamed(sub, "shader")) != nullptr, "reopening restores descendant expansion state");
+	auto replacement = CreateRef<StandardMaterial3D>();
+	mesh->SetMaterialOverride(replacement);
+	app.RunFrame();
+	Check(nestedMaterial() != nullptr && nestedMaterial()->GetEditedObject() == replacement->GetObjectID(), "replacement rebinds expanded property");
+	mesh->SetMaterialOverride({});
+	app.RunFrame();
+	Check(nestedMaterial() == nullptr, "clearing resource destroys nested Inspector");
+	mesh->SetMaterialOverride(material);
+	app.RunFrame();
+	sub = nestedMaterial();
+	Check(sub != nullptr, "reassigning restores property expansion");
+
+	PropertyInfo recursiveInfo(Variant::Type::ObjectPtr, "recursive", PropertyInfo::Hint::ResourceType, "Resource", PropertyInfo::UsageFlags::Default);
+	{
+		InspectorPropertyResource recursive(recursiveInfo, "recursive", {});
+		recursive.SetInspector(sub);
+		recursive.SetEditedObject(material->GetObjectID());
+		recursive.SetValueReader([material]() { return Variant(material); });
+		sub->AddNode(recursive.GetControl());
+		sub->SetResourceExpanded("recursive", true);
+		recursive.UpdateValue(Variant(material));
+		Check(FindControl<EditorInspector>(recursive.GetControl()) == nullptr, "ancestor resource does not recurse");
+	}
+	app.RunFrame();
+
+	auto evidence = directory / "Evidence";
+	std::filesystem::create_directories(evidence);
+	for (float scale : { 1.f, 1.25f })
+	{
+		ThemeDatabase::SetThemeContext(editor->m_editorUI->GetRootControl(),
+			{ EditorThemeManager::CreateScaledTheme(EditorThemeManager::CreateTheme(), scale) });
+		for (float ratio : { 0.65f, 0.8f })
+		{
+			editor->m_editorUI->GetDockSplit(1)->SetSplitRatio(ratio);
+			app.RunFrame();
+			app.RunFrame();
+			auto* first = dynamic_cast<PanelContainer*>(FindNamed(materialRow(), "SubInspectorPanel"));
+			auto* second = dynamic_cast<PanelContainer*>(FindNamed(FindNamed(nestedMaterial(), "shader"), "SubInspectorPanel"));
+			Check(first != nullptr && second != nullptr
+				&& first->GetThemeStyleBox("panel")->GetBackgroundColor() != second->GetThemeStyleBox("panel")->GetBackgroundColor(), "nested levels have distinct shared-theme backgrounds");
+			auto* frame = dynamic_cast<PanelContainer*>(materialRow());
+			auto* header = dynamic_cast<PanelContainer*>(FindNamed(frame, "ResourceHeader"));
+			Check(frame != nullptr && header != nullptr && first != nullptr, "resource title and body share one outer frame");
+			Check(std::abs(header->GetGlobalPosition().y + header->GetSize().y - first->GetGlobalPosition().y) < 0.1f,
+				"resource title and body join without a layout gap");
+			Check(std::abs(header->GetGlobalPosition().x - first->GetGlobalPosition().x) < 0.1f
+				&& std::abs(header->GetSize().x - first->GetSize().x) < 0.1f, "resource title and body edges align");
+			Check(std::abs(frame->GetThemeStyleBox("panel")->GetCornerRadius(ThemeStyleBox::Corner::TopLeft) - 6.f * scale) < 0.1f,
+				"resource outer frame has scaled panel corners");
+			CaptureMaterialFrame(*app.GetEngine(), (evidence / (std::to_string(scale) + "-" + std::to_string(ratio) + ".ppm")).string());
+		}
+	}
+
+	panel.EditResource(material);
+	app.RunFrame();
+	app.RunFrame();
+	Check(panel.GetUndoHistory() == material->GetObjectID(), "standalone resource keeps existing navigation history");
+	panel.GoBack();
+	app.RunFrame();
+	app.RunFrame();
+	Check(root->GetEditedObject() == mesh->GetObjectID() && nestedMaterial() != nullptr, "back navigation restores node and expansion");
+	editor->GetSelection().SetSelected(shared->GetObjectID());
+	app.RunFrame();
+	app.RunFrame();
+	Check(root->GetEditedObject() == shared->GetObjectID() && FindNamed(root, "material_override") != nullptr && FindControl<EditorInspector>(FindNamed(root, "material_override")) == nullptr, "expansion state is scoped to owner object");
+	editor->GetSelection().SetSelected(mesh->GetObjectID());
+	app.RunFrame();
+	app.RunFrame();
+	Check(nestedMaterial() != nullptr, "selection return restores expansion");
+	mesh->QueueFree();
+	app.RunFrame();
+	app.RunFrame();
+	Check(root->GetEditedObject() == ObjectID::Invalid && root->GetChildren().empty(), "deleting selected owner clears nested controls");
+	app.Shutdown();
+	std::printf("NESTED_INSPECTOR: PASS checks=%d\n", checks);
 }
 
 void PreviewShaderParameters(bool verifyHints = false)
@@ -1523,6 +1819,22 @@ void Verify(bool resourcesOnly = false)
 
 int wmain(int argc, wchar_t** argv)
 {
+
+	if ((argc == 1 && std::filesystem::path(argv[0]).filename() == L"NestedInspectorPreview.exe")
+		|| (argc == 2 && (std::wstring(argv[1]) == L"--verify-nested-inspector" || std::wstring(argv[1]) == L"--preview-nested-inspector")))
+	{
+		try
+		{
+			NestedInspector(argc == 1 || std::wstring(argv[1]) == L"--preview-nested-inspector");
+			return 0;
+		}
+		catch (std::exception const& exception)
+		{
+			std::fprintf(stderr, "NESTED_INSPECTOR: FAIL %s\n", exception.what());
+			return 1;
+		}
+	}
+
 	if ((argc == 1 && std::filesystem::path(argv[0]).filename() == L"ShaderParameterPreview.exe")
 		|| (argc == 2 && (std::wstring(argv[1]) == L"--preview-shader-parameters" || std::wstring(argv[1]) == L"--verify-shader-hints")))
 	{

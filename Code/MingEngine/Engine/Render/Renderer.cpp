@@ -12,6 +12,8 @@
 #include "MingEngine/Engine/Render/VertexBuffer.hpp"
 
 #include <algorithm>
+#include "MingEngine/Engine/Application/Engine.hpp"
+#include "MingEngine/Engine/Render/RenderServer.hpp"
 
 namespace
 {
@@ -96,7 +98,7 @@ void Renderer::Startup()
 	m_defaultMagentaTexture         = CreateGPUTexture("DefaultMagenta", IntVec2(2, 2), 4, kDefaultMagentaTexture);
 	m_defaultNormalTexture          = CreateGPUTexture("DefaultNormal", IntVec2(2, 2), 4, kDefaultNormalTexture);
 	m_defaultSGETexture             = CreateGPUTexture("DefaultSGE", IntVec2(2, 2), 4, kDefaultSGETexture);
-	m_postProcessCopyShaderResource = GetBuiltinShaderResource("PostProcessCopy", BuiltinShaders::PostProcessCopy);
+	m_postProcessCopyShader = GetBuiltinShaderResource("PostProcessCopy", BuiltinShaders::PostProcessCopy)->GetShaderRID();
 
 	DebugRenderConfig debugConfig;
 	debugConfig.m_renderer = this;
@@ -106,8 +108,7 @@ void Renderer::Startup()
 void Renderer::Shutdown()
 {
 	DebugGizmos::Shutdown();
-	m_postProcessCopyShaderResource = nullptr;
-	m_builtinShaderResources.clear();
+	m_postProcessCopyShader = RID::Invalid;
 
 	delete m_materialParameterBuffer;
 	m_materialParameterBuffer         = nullptr;
@@ -119,10 +120,10 @@ void Renderer::Shutdown()
 		DestroyTexture(m_defaultMagentaTexture);
 		DestroyTexture(m_defaultNormalTexture);
 		DestroyTexture(m_defaultSGETexture);
-		m_defaultWhiteTexture   = nullptr;
-		m_defaultMagentaTexture = nullptr;
-		m_defaultNormalTexture  = nullptr;
-		m_defaultSGETexture     = nullptr;
+		m_defaultWhiteTexture   = RID::Invalid;
+		m_defaultMagentaTexture = RID::Invalid;
+		m_defaultNormalTexture  = RID::Invalid;
+		m_defaultSGETexture     = RID::Invalid;
 
 		m_renderBackend->Shutdown();
 		delete m_renderBackend;
@@ -165,7 +166,7 @@ void Renderer::RenderViewport(ViewportData* viewport, CameraData* camera)
 	// 1) Ensure this Viewport owns correctly sized targets.
 	// 2) Render world passes and post process into the output texture.
 	// 3) Render UI on top without presenting to the back buffer here.
-	if (viewport->m_viewportOutputTexture == nullptr)
+	if (!viewport->m_viewportOutputTexture.IsValid())
 	{
 		return;
 	}
@@ -218,27 +219,35 @@ void Renderer::RenderViewport(ViewportData* viewport, CameraData* camera)
 
 void Renderer::ExecuteRenderRequest(RenderRequest const& request)
 {
-	ModelConstants modelData  = ModelConstants();
-	modelData.m_modelToWorld  = request.m_modelToWorld;
-	modelData.m_modelColor[0] = request.m_tint.r;
-	modelData.m_modelColor[1] = request.m_tint.g;
-	modelData.m_modelColor[2] = request.m_tint.b;
-	modelData.m_modelColor[3] = request.m_tint.a;
-	m_renderBackend->UpdateAndBindConstantBuffer(BuiltinConstantBufferType::Model, modelData);
-
-	// Requests always carry a shader, because the RenderServer fills the fallback at collection time.
-	// e.g. BuildInstance3DRenderRequest() and ViewportSubmitRenderRequest() both guarantee it
-	m_renderBackend->BindShader(request.m_shader);
-	if (!request.m_materialParameterBytes.empty())
+	MaterialData* prepared = g_engine->m_renderServer->GetMaterialData(request.m_material);
+	if (prepared == nullptr)
 	{
-		unsigned int const size = static_cast<unsigned int>(request.m_materialParameterBytes.size());
+		return;
+	}
+	ShaderData* shader = ResolveShader(prepared->m_shader);
+	if (shader == nullptr)
+	{
+		return;
+	}
+	auto const& material = *prepared;
+	ModelConstants modelData;
+	modelData.m_modelToWorld = request.m_modelToWorld;
+	modelData.m_modelColor[0] = material.m_tint.r;
+	modelData.m_modelColor[1] = material.m_tint.g;
+	modelData.m_modelColor[2] = material.m_tint.b;
+	modelData.m_modelColor[3] = material.m_tint.a;
+	m_renderBackend->UpdateAndBindConstantBuffer(BuiltinConstantBufferType::Model, modelData);
+	m_renderBackend->BindShader(shader);
+	if (!material.m_parameterBytes.empty())
+	{
+		unsigned int size = static_cast<unsigned int>(material.m_parameterBytes.size());
 		if (m_materialParameterBufferCapacity < size)
 		{
 			delete m_materialParameterBuffer;
-			m_materialParameterBuffer         = m_renderBackend->CreateConstantBuffer(size);
+			m_materialParameterBuffer = m_renderBackend->CreateConstantBuffer(size);
 			m_materialParameterBufferCapacity = size;
 		}
-		m_renderBackend->CopyCPUToGPU(request.m_materialParameterBytes.data(), size, m_materialParameterBuffer);
+		m_renderBackend->CopyCPUToGPU(material.m_parameterBytes.data(), size, m_materialParameterBuffer);
 		m_renderBackend->BindConstantBuffer(m_materialParameterBuffer, 6);
 	}
 	else
@@ -246,39 +255,41 @@ void Renderer::ExecuteRenderRequest(RenderRequest const& request)
 		m_renderBackend->BindConstantBuffer(nullptr, 6);
 	}
 
-	for (unsigned int textureSlot = 0; textureSlot < request.m_textures.size(); ++textureSlot)
+	// 1) Reset unused texture slots before applying this draw's bindings.
+	m_renderBackend->UnbindAllShaderResourceViews();
+	for (unsigned int slot = 0; slot < PostProcessTextureSlot::MaxSamplerSlots; ++slot)
 	{
-		GPUTexture* texture = request.m_textures[textureSlot];
-		if (texture == nullptr)
+		m_renderBackend->BindSampler(SamplerMode::POINT_CLAMP, slot);
+	}
+	m_renderBackend->BindTexture(m_defaultWhiteTexture, SurfaceTextureSlot::Diffuse);
+	m_renderBackend->BindTexture(m_defaultNormalTexture, SurfaceTextureSlot::Normal);
+	m_renderBackend->BindTexture(m_defaultSGETexture, SurfaceTextureSlot::SGE);
+	auto bind = [&](MaterialTextureBinding const& binding)
+	{
+		if (binding.m_slot >= PostProcessTextureSlot::MaxSamplerSlots)
 		{
-			switch (textureSlot)
-			{
-			case SurfaceTextureSlot::Diffuse:
-				m_renderBackend->BindTexture(m_defaultWhiteTexture, textureSlot);
-				break;
-			case SurfaceTextureSlot::Normal:
-				m_renderBackend->BindTexture(m_defaultNormalTexture, textureSlot);
-				break;
-			case SurfaceTextureSlot::SGE:
-				m_renderBackend->BindTexture(m_defaultSGETexture, textureSlot);
-				break;
-			default:
-				m_renderBackend->BindTexture(m_defaultWhiteTexture, textureSlot);
-				break;
-			}
-
-			m_renderBackend->BindSampler(SamplerMode::POINT_CLAMP, textureSlot);
+			return;
 		}
-		else
-		{
-			m_renderBackend->BindTexture(request.m_textures[textureSlot], textureSlot);
-			m_renderBackend->BindSampler(request.m_samplerMode, textureSlot);
-		}
+		RID fallback = binding.m_slot == SurfaceTextureSlot::Normal ? m_defaultNormalTexture
+			: binding.m_slot == SurfaceTextureSlot::SGE ? m_defaultSGETexture : m_defaultWhiteTexture;
+		TextureData* texture = ResolveTexture(binding.m_texture);
+		m_renderBackend->BindTexture(texture != nullptr ? texture : ResolveTexture(fallback), binding.m_slot);
+		m_renderBackend->BindSampler(texture != nullptr ? binding.m_samplerMode : SamplerMode::POINT_CLAMP, binding.m_slot);
+	};
+	for (auto const& binding : material.m_textures)
+	{
+		bind(binding);
+	}
+	for (auto const& binding : request.m_textureOverrides)
+	{
+		bind(binding);
 	}
 
-	m_renderBackend->SetBlendMode(request.m_blendMode);
-	m_renderBackend->SetRasterizerMode(request.m_rasterizerMode);
-	m_renderBackend->SetDepthMode(request.m_depthMode);
+	// 2) Restore fixed surface samplers after per-texture bindings.
+	m_renderBackend->BindSampler(SamplerMode::POINT_CLAMP, SurfaceSamplerSlot::PointClamp);
+	m_renderBackend->BindSampler(SamplerMode::BILINEAR_CLAMP, SurfaceSamplerSlot::BilinearClamp);
+	m_renderBackend->BindSampler(SamplerMode::POINT_WRAP, SurfaceSamplerSlot::PointWrap);
+	m_renderBackend->BindSampler(SamplerMode::BILINEAR_WRAP, SurfaceSamplerSlot::BilinearWrap);
 
 	if (request.m_indexBuffer != nullptr)
 	{
@@ -302,18 +313,32 @@ void Renderer::ResizeViewport(ViewportData* viewport, IntVec2 dimensions)
 		return;
 	}
 
-	// Resize is destructive because all targets must keep matching dimensions.
-	// Callers must not retain texture or SRV pointers across this operation.
-	DestroyViewportResources(viewport);
-
-	viewport->m_outputResolution      = dimensions;
-	viewport->m_outputRect            = AABB2(Vector2::Zero, (Vector2)dimensions);
-	viewport->m_viewportOutputTexture = m_renderBackend->CreateRenderTargetTexture("ViewportOutput", dimensions);
-	viewport->m_sceneColorTexture     = m_renderBackend->CreateRenderTargetTexture("SceneColor", dimensions);
-	viewport->m_sceneDepthTexture     = m_renderBackend->CreateDepthStencilTexture("SceneDepth", dimensions);
-	viewport->m_sceneNormalTexture    = m_renderBackend->CreateRenderTargetTexture("SceneNormal", dimensions);
-	viewport->m_pingTexture           = m_renderBackend->CreateRenderTargetTexture("Ping", dimensions);
-	viewport->m_pongTexture           = m_renderBackend->CreateRenderTargetTexture("Pong", dimensions);
+	viewport->m_outputResolution = dimensions;
+	viewport->m_outputRect = AABB2(Vector2::Zero, (Vector2)dimensions);
+	auto refresh = [&](RID& target, char const* name, bool depth = false)
+	{
+		RID replacement = depth ? CreateDepthStencilTexture(name, dimensions) : CreateRenderTargetTexture(name, dimensions);
+		if (!replacement.IsValid())
+		{
+			return;
+		}
+		auto* old = ResolveTexture(target);
+		if (old != nullptr)
+		{
+			old->Swap(*ResolveTexture(replacement));
+			DestroyTexture(replacement);
+		}
+		else
+		{
+			target = replacement;
+		}
+	};
+	refresh(viewport->m_viewportOutputTexture, "ViewportOutput");
+	refresh(viewport->m_sceneColorTexture, "SceneColor");
+	refresh(viewport->m_sceneDepthTexture, "SceneDepth", true);
+	refresh(viewport->m_sceneNormalTexture, "SceneNormal");
+	refresh(viewport->m_pingTexture, "Ping");
+	refresh(viewport->m_pongTexture, "Pong");
 
 	m_renderBackend->ClearRenderTarget(viewport->m_sceneNormalTexture, Color(128.f / 255.f, 128.f / 255.f, 128.f / 255.f, 1.f));
 	m_renderBackend->ClearDepthStencil(viewport->m_sceneDepthTexture);
@@ -327,17 +352,17 @@ void Renderer::DestroyViewportResources(ViewportData* viewport)
 	}
 
 	// Keep destruction centralized so every raw pointer is cleared immediately.
-	GPUTexture** textures[] = {
+	RID* textures[] = {
 		&viewport->m_viewportOutputTexture, &viewport->m_sceneColorTexture, &viewport->m_sceneDepthTexture,
 		&viewport->m_sceneNormalTexture,    &viewport->m_pingTexture,       &viewport->m_pongTexture,
 	};
 
-	for (GPUTexture** texture : textures)
+	for (RID* texture : textures)
 	{
-		if (*texture != nullptr)
+		if (texture->IsValid())
 		{
-			m_renderBackend->DestroyTexture(*texture);
-			*texture = nullptr;
+			DestroyTexture(*texture);
+			*texture = RID::Invalid;
 		}
 	}
 }
@@ -360,20 +385,15 @@ void Renderer::ClearSceneTargets(ViewportData* viewport)
 	m_renderBackend->ClearDepthStencil(viewport->m_sceneDepthTexture);
 }
 
-void Renderer::CopyTextureToBackBuffer(GPUTexture* colorTexture)
+void Renderer::CopyTextureToBackBuffer(RID colorTexture)
 {
-	if (colorTexture == nullptr)
+	if (!colorTexture.IsValid())
 	{
 		return;
 	}
-
-	m_renderBackend->SetBlendMode(BlendMode::OPAQUE);
-	m_renderBackend->SetRasterizerMode(RasterizerMode::SOLID_CULL_NONE);
-	m_renderBackend->SetDepthMode(DepthMode::DISABLED);
 	m_renderBackend->BindBackBuffer();
 	m_renderBackend->BindPostProcessInputs(colorTexture, m_defaultWhiteTexture, m_defaultNormalTexture);
-	Shader* copyShader =
-		m_postProcessCopyShaderResource.IsValid() ? m_postProcessCopyShaderResource->GetShader() : nullptr;
+	RID copyShader = m_postProcessCopyShader;
 	m_renderBackend->DrawFullscreenTriangle(copyShader, L"FinalCopyToBackBuffer");
 	m_renderBackend->UnbindAllShaderResourceViews();
 }
@@ -460,10 +480,6 @@ void Renderer::RenderOpaque(ViewportData* viewport)
 		viewport->m_sceneDepthTexture,
 		viewport->m_sceneNormalTexture);
 
-	m_renderBackend->SetBlendMode(BlendMode::ALPHA);
-	m_renderBackend->SetRasterizerMode(RasterizerMode::SOLID_CULL_BACK);
-	m_renderBackend->SetDepthMode(DepthMode::READ_WRITE_LESS_EQUAL);
-
 	// 1) Scene opaque objects write depth first
 	for (RenderRequest const& request : viewport->m_renderRequests[(int)RenderRequestPass::Opaque])
 	{
@@ -481,11 +497,7 @@ void Renderer::RenderOpaque(ViewportData* viewport)
 
 void Renderer::RenderSkybox(ViewportData const* viewport)
 {
-	m_renderBackend->BindRenderTargets(viewport->m_sceneColorTexture, viewport->m_sceneDepthTexture, nullptr);
-
-	m_renderBackend->SetBlendMode(BlendMode::ALPHA);
-	m_renderBackend->SetRasterizerMode(RasterizerMode::SOLID_CULL_BACK);
-	m_renderBackend->SetDepthMode(DepthMode::READ_WRITE_LESS_EQUAL);
+	m_renderBackend->BindRenderTargets(viewport->m_sceneColorTexture, viewport->m_sceneDepthTexture, RID::Invalid);
 
 	for (RenderRequest const& request : viewport->m_renderRequests[(int)RenderRequestPass::Skybox])
 	{
@@ -504,12 +516,11 @@ void Renderer::RenderPostProcess(ViewportData* viewport, Projection const& proje
 	context.m_pong             = viewport->m_pongTexture;
 	context.m_outputResolution = viewport->m_outputResolution;
 
-	GPUTexture* finalColor = viewport->m_postProcessChain.Render(*m_renderBackend, context);
+	RID finalColor = viewport->m_postProcessChain.Render(*m_renderBackend, context);
 
 	m_renderBackend->BindRenderTarget(viewport->m_viewportOutputTexture);
 	m_renderBackend->BindPostProcessInputs(finalColor, viewport->m_sceneDepthTexture, viewport->m_sceneNormalTexture);
-	Shader* copyShader =
-		m_postProcessCopyShaderResource.IsValid() ? m_postProcessCopyShaderResource->GetShader() : nullptr;
+	RID copyShader = m_postProcessCopyShader;
 	m_renderBackend->DrawFullscreenTriangle(copyShader, L"CopyPostProcessToOutput");
 	m_renderBackend->UnbindAllShaderResourceViews();
 }
@@ -540,10 +551,6 @@ void Renderer::RenderUI(ViewportData const* viewport)
 		}
 	}
 
-	m_renderBackend->SetBlendMode(BlendMode::ALPHA);
-	m_renderBackend->SetRasterizerMode(RasterizerMode::SOLID_CULL_NONE);
-	m_renderBackend->SetDepthMode(DepthMode::READ_ONLY_ALWAYS);
-
 	std::vector<RenderRequest> const& uiRequests = viewport->m_renderRequests[(int)RenderRequestPass::UI];
 	for (size_t requestIndex = 0; requestIndex < uiRequests.size(); ++requestIndex)
 	{
@@ -551,49 +558,38 @@ void Renderer::RenderUI(ViewportData const* viewport)
 	}
 }
 
-Shader* Renderer::CreateShader(
+ShaderData* Renderer::CreateShader(
 	std::string const& shaderName, std::string const& shaderSource, std::string const& shaderSourcePath)
 {
 	return m_renderBackend->CreateShader(shaderName, shaderSource, shaderSourcePath);
 }
 
-Ref<ShaderResource> Renderer::GetBuiltinShaderResource(std::string const& shaderName, std::string_view shaderSource)
+Ref<ShaderResource> Renderer::GetBuiltinShaderResource(std::string const& name, std::string_view source, ShaderConfig config)
 {
-	auto const found = m_builtinShaderResources.find(shaderName);
-	if (found != m_builtinShaderResources.end())
-	{
-		return found->second;
-	}
-
-	Ref<ShaderResource> shaderResource = CreateRef<ShaderResource>();
-	shaderResource->SetName(shaderName);
-	shaderResource->SetUniforms(BuiltinShaders::GetMaterialUniforms(shaderName == "DefaultUI"));
-	shaderResource->SetShader(CreateShader(shaderName, std::string(shaderSource)));
-	m_builtinShaderResources.emplace(shaderName, shaderResource);
-	return shaderResource;
+	return g_engine->m_renderServer->GetBuiltinShaderResource(name, source, config);
 }
 
-GPUTexture* Renderer::CreateGPUTexture(
+RID Renderer::CreateGPUTexture(
 	char const* name, IntVec2 dimensions, int bytesPerTexel, uint8_t const* texelData)
 {
-	return m_renderBackend->CreateGPUTexture(name, dimensions, bytesPerTexel, texelData);
+	return g_engine->m_renderServer->TextureRegister(m_renderBackend->CreateGPUTexture(name, dimensions, bytesPerTexel, texelData));
 }
 
-GPUTexture* Renderer::CreateRenderTargetTexture(char const* name, IntVec2 dimensions)
+RID Renderer::CreateRenderTargetTexture(char const* name, IntVec2 dimensions)
 {
-	return m_renderBackend->CreateRenderTargetTexture(name, dimensions);
+	return g_engine->m_renderServer->TextureRegister(m_renderBackend->CreateRenderTargetTexture(name, dimensions));
 }
 
-GPUTexture* Renderer::CreateDepthStencilTexture(char const* name, IntVec2 dimensions)
+RID Renderer::CreateDepthStencilTexture(char const* name, IntVec2 dimensions)
 {
-	return m_renderBackend->CreateDepthStencilTexture(name, dimensions);
+	return g_engine->m_renderServer->TextureRegister(m_renderBackend->CreateDepthStencilTexture(name, dimensions));
 }
 
-void Renderer::DestroyTexture(GPUTexture* texture)
+void Renderer::DestroyTexture(RID texture)
 {
 	if (m_renderBackend != nullptr)
 	{
-		m_renderBackend->DestroyTexture(texture);
+		g_engine->m_renderServer->TextureFree(texture);
 	}
 }
 

@@ -2,6 +2,8 @@
 
 #include "MingEngine/Core/Object/ClassDatabase.hpp"
 
+#include "MingEngine/Engine/Render/RenderTypes.hpp"
+
 #include <string>
 #include <vector>
 
@@ -29,6 +31,7 @@ public:
 
 struct MShaderParseResult
 {
+	ShaderConfig m_config;
 	std::string m_source;
 	std::string m_uniformSource;
 	std::vector<MShaderUniform> m_uniforms;

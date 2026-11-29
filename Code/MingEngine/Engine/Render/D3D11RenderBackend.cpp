@@ -7,7 +7,7 @@
 #include "MingEngine/Core/StringUtils.hpp"
 #include "MingEngine/Engine/Application/Engine.hpp"
 #include "MingEngine/Engine/Render/ConstantBuffer.hpp"
-#include "MingEngine/Engine/Render/GPUTexture.hpp"
+#include "MingEngine/Engine/Render/SpriteSheet.hpp"
 #include "MingEngine/Engine/Render/IndexBuffer.hpp"
 #include "MingEngine/Engine/Render/Projection.hpp"
 #include "MingEngine/Engine/Render/VertexBuffer.hpp"
@@ -339,8 +339,6 @@ void D3D11RenderBackend::Startup()
 
 void D3D11RenderBackend::Shutdown()
 {
-	m_currentShader = nullptr;
-
 	DestroyTexture(m_defaultBlackTexture);
 	m_defaultBlackTexture = nullptr;
 
@@ -566,12 +564,12 @@ void D3D11RenderBackend::DrawIndexedVertexBuffer(VertexBuffer* vertexBuffer, Ind
 
 #pragma region Public: High-level bind helpers used by gameplay/render features
 
-void D3D11RenderBackend::BindTexture(GPUTexture* textureOrNull)
+void D3D11RenderBackend::BindTexture(TextureData* textureOrNull)
 {
 	BindTexture(textureOrNull, 0);
 }
 
-void D3D11RenderBackend::BindTexture(GPUTexture* textureOrNull, unsigned int slot)
+void D3D11RenderBackend::BindTexture(TextureData* textureOrNull, unsigned int slot)
 {
 	GUARANTEE_OR_DIE(m_d3dDeviceContext, "BindTexture: m_d3dDeviceContext is null");
 
@@ -599,12 +597,15 @@ void D3D11RenderBackend::BindSampler(SamplerMode samplerMode, unsigned int slot)
 	}
 }
 
-void D3D11RenderBackend::BindShader(Shader* shader)
+void D3D11RenderBackend::BindShader(ShaderData* shader)
 {
 	GUARANTEE_OR_DIE(m_d3dDeviceContext, "BindShader: m_d3dDeviceContext is null");
 
 	GUARANTEE_OR_DIE(shader != nullptr, "BindShader: shader is null");
 
+	SetBlendMode(shader->m_config.m_blendMode);
+	SetDepthMode(shader->m_config.m_depthMode);
+	SetRasterizerMode(shader->m_config.m_rasterizerMode);
 	m_d3dDeviceContext->IASetInputLayout(shader->m_inputLayout);
 	m_d3dDeviceContext->VSSetShader(shader->m_vertexShader, nullptr, 0);
 	m_d3dDeviceContext->PSSetShader(shader->m_fragmentShader, nullptr, 0);
@@ -614,7 +615,7 @@ void D3D11RenderBackend::BindShader(Shader* shader)
 
 #pragma region Public: GPU resource creation
 
-GPUTexture* D3D11RenderBackend::CreateGPUTexture(
+TextureData* D3D11RenderBackend::CreateGPUTexture(
 	char const* name, IntVec2 dimensions, int bytesPerTexel, uint8_t const* texelData)
 {
 	// We only support RGBA8 format for now, so require 4 bytes per texel
@@ -636,12 +637,12 @@ GPUTexture* D3D11RenderBackend::CreateGPUTexture(
 	textureData.pSysMem                = texelData;
 	textureData.SysMemPitch            = 4 * dimensions.x;
 
-	GPUTexture* newTexture = CreateTextureInternal(name, dimensions, &textureDesc, &textureData);
+	TextureData* newTexture = CreateTextureInternal(name, dimensions, &textureDesc, &textureData);
 
 	return newTexture;
 }
 
-GPUTexture* D3D11RenderBackend::CreateRenderTargetTexture(char const* name, IntVec2 dimensions)
+TextureData* D3D11RenderBackend::CreateRenderTargetTexture(char const* name, IntVec2 dimensions)
 {
 	D3D11_TEXTURE2D_DESC textureDesc = {};
 	textureDesc.Width                = (UINT)dimensions.x;
@@ -653,12 +654,12 @@ GPUTexture* D3D11RenderBackend::CreateRenderTargetTexture(char const* name, IntV
 	textureDesc.BindFlags            = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
 	textureDesc.SampleDesc.Count     = 1;
 
-	GPUTexture* newTexture = CreateTextureInternal(name, dimensions, &textureDesc, nullptr);
+	TextureData* newTexture = CreateTextureInternal(name, dimensions, &textureDesc, nullptr);
 
 	return newTexture;
 }
 
-GPUTexture* D3D11RenderBackend::CreateDepthStencilTexture(char const* name, IntVec2 dimensions)
+TextureData* D3D11RenderBackend::CreateDepthStencilTexture(char const* name, IntVec2 dimensions)
 {
 	D3D11_TEXTURE2D_DESC depthTextureDesc = {};
 	depthTextureDesc.Width                = (UINT)dimensions.x;
@@ -681,13 +682,13 @@ GPUTexture* D3D11RenderBackend::CreateDepthStencilTexture(char const* name, IntV
 	srvDesc.Texture2D.MostDetailedMip       = 0;
 	srvDesc.Texture2D.MipLevels             = 1;
 
-	GPUTexture* newTexture =
+	TextureData* newTexture =
 		CreateTextureInternal(name, dimensions, &depthTextureDesc, nullptr, nullptr, &srvDesc, &dsvDesc);
 
 	return newTexture;
 }
 
-void D3D11RenderBackend::DestroyTexture(GPUTexture* texture)
+void D3D11RenderBackend::DestroyTexture(TextureData* texture)
 {
 	if (texture)
 	{
@@ -809,9 +810,9 @@ void D3D11RenderBackend::EndEvent()
 
 #pragma endregion
 
-#pragma region Public: Shader creation
+#pragma region Public: ShaderData creation
 
-Shader* D3D11RenderBackend::CreateShader(
+ShaderData* D3D11RenderBackend::CreateShader(
 	std::string const& shaderName, std::string const& shaderSource, std::string const& shaderSourcePath)
 {
 	GUARANTEE_OR_DIE(m_d3dDevice, "CreateShader: m_d3dDevice is null");
@@ -820,7 +821,7 @@ Shader* D3D11RenderBackend::CreateShader(
 	ShaderConfig config;
 	config.m_name = shaderName;
 
-	Shader*     shader     = new Shader(config);
+	ShaderData*     shader     = new ShaderData(config);
 	char const* sourceName = shaderSourcePath.empty() ? shaderName.c_str() : shaderSourcePath.c_str();
 
 	// Compile VS / PS
@@ -1042,6 +1043,7 @@ void D3D11RenderBackend::ResizeBackBuffer(IntVec2 newDimensions)
 
 	// 1) Unbind backbuffer RTV
 	UnbindAllShaderResourceViews();
+	m_d3dDeviceContext->OMSetRenderTargets(0, nullptr, nullptr);
 
 	if (m_d3dRenderTargetView != nullptr)
 	{
@@ -1076,7 +1078,7 @@ ID3D11DeviceContext* D3D11RenderBackend::GetD3DDeviceContext() const
 	return m_d3dDeviceContext;
 }
 
-void D3D11RenderBackend::ClearRenderTarget(GPUTexture* renderTarget, Color const& clearColor)
+void D3D11RenderBackend::ClearRenderTarget(TextureData* renderTarget, Color const& clearColor)
 {
 	if (renderTarget == nullptr || renderTarget->m_renderTargetView == nullptr)
 	{
@@ -1088,7 +1090,7 @@ void D3D11RenderBackend::ClearRenderTarget(GPUTexture* renderTarget, Color const
 	m_d3dDeviceContext->ClearRenderTargetView(renderTarget->m_renderTargetView, colorAsFloats);
 }
 
-void D3D11RenderBackend::ClearDepthStencil(GPUTexture* depthTexture)
+void D3D11RenderBackend::ClearDepthStencil(TextureData* depthTexture)
 {
 	if (depthTexture == nullptr || depthTexture->m_depthStencilView == nullptr)
 	{
@@ -1099,7 +1101,7 @@ void D3D11RenderBackend::ClearDepthStencil(GPUTexture* depthTexture)
 		->ClearDepthStencilView(depthTexture->m_depthStencilView, D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0);
 }
 
-void D3D11RenderBackend::BindRenderTargets(GPUTexture* colorTarget, GPUTexture* depthTarget, GPUTexture* normalTarget)
+void D3D11RenderBackend::BindRenderTargets(TextureData* colorTarget, TextureData* depthTarget, TextureData* normalTarget)
 {
 	ID3D11RenderTargetView* renderTargetViews[2] = { nullptr, nullptr };
 
@@ -1117,14 +1119,14 @@ void D3D11RenderBackend::BindRenderTargets(GPUTexture* colorTarget, GPUTexture* 
 	m_d3dDeviceContext->OMSetRenderTargets(2, renderTargetViews, depthStencilView);
 }
 
-void D3D11RenderBackend::BindRenderTarget(GPUTexture* colorTarget, GPUTexture* depthTarget)
+void D3D11RenderBackend::BindRenderTarget(TextureData* colorTarget, TextureData* depthTarget)
 {
 	ID3D11RenderTargetView* renderTargetView = colorTarget != nullptr ? colorTarget->m_renderTargetView : nullptr;
 	ID3D11DepthStencilView* depthStencilView = depthTarget != nullptr ? depthTarget->m_depthStencilView : nullptr;
 	m_d3dDeviceContext->OMSetRenderTargets(1, &renderTargetView, depthStencilView);
 }
 
-void D3D11RenderBackend::BindPostProcessInputs(GPUTexture* colorInput, GPUTexture* depthInput, GPUTexture* normalInput)
+void D3D11RenderBackend::BindPostProcessInputs(TextureData* colorInput, TextureData* depthInput, TextureData* normalInput)
 {
 	BindTexture(colorInput, 0);
 	BindSampler(SamplerMode::POINT_CLAMP, 0);
@@ -1134,7 +1136,7 @@ void D3D11RenderBackend::BindPostProcessInputs(GPUTexture* colorInput, GPUTextur
 	BindSampler(SamplerMode::POINT_CLAMP, 2);
 }
 
-void D3D11RenderBackend::DrawFullscreenTriangle(Shader* shader, wchar_t const* eventName)
+void D3D11RenderBackend::DrawFullscreenTriangle(ShaderData* shader, wchar_t const* eventName)
 {
 	BindShader(shader);
 	m_d3dAnnotation->BeginEvent(eventName);
@@ -1144,10 +1146,7 @@ void D3D11RenderBackend::DrawFullscreenTriangle(Shader* shader, wchar_t const* e
 
 void D3D11RenderBackend::UnbindAllShaderResourceViews()
 {
-	ID3D11RenderTargetView*   nullRTV      = nullptr;
 	ID3D11ShaderResourceView* nullSrvs[16] = { nullptr };
-	m_d3dDeviceContext->OMSetRenderTargets(0, nullptr, nullptr);
-	m_d3dDeviceContext->OMSetRenderTargets(1, &nullRTV, nullptr);
 	m_d3dDeviceContext->PSSetShaderResources(0, 16, nullSrvs);
 	m_d3dDeviceContext->VSSetShaderResources(0, 16, nullSrvs);
 }
@@ -1157,7 +1156,7 @@ void D3D11RenderBackend::BindBackBuffer()
 	m_d3dDeviceContext->OMSetRenderTargets(1, &m_d3dRenderTargetView, nullptr);
 }
 
-GPUTexture* D3D11RenderBackend::CreateTextureInternal(
+TextureData* D3D11RenderBackend::CreateTextureInternal(
 	char const*                            name,
 	IntVec2                                dimensions,
 	D3D11_TEXTURE2D_DESC const*            textureDesc,
@@ -1176,7 +1175,7 @@ GPUTexture* D3D11RenderBackend::CreateTextureInternal(
 
 	GUARANTEE_OR_DIE(textureDesc, Stringf("CreateOrGetTexture failed for \"%s\" - textureDesc is null", name));
 
-	GPUTexture* newTexture   = new GPUTexture();
+	TextureData* newTexture   = new TextureData();
 	newTexture->m_name       = name;
 	newTexture->m_dimensions = dimensions;
 

@@ -14,6 +14,11 @@ PostProcessPass::PostProcessPass(std::string const& passName, VirtualPath const&
 	m_postProcessShaderResource = ResourceLoader::Load(postProcessShaderVirtualPath);
 }
 
+PostProcessPass::PostProcessPass(std::string const& name, Ref<ShaderResource> const& shader)
+	: m_name(name), m_wideName(name.begin(), name.end()), m_postProcessShaderResource(shader)
+{
+}
+
 PostProcessPass::~PostProcessPass()
 {
 }
@@ -45,28 +50,22 @@ void PostProcessChain::AddPass(PostProcessPass const& pass)
 
 PostProcessChain::PostProcessChain()
 {
-	IntVec2 const fullResolution = g_engine->m_windowSystem->GetClientDimensions();
 }
 
 PostProcessChain::~PostProcessChain()
 {
 }
 
-GPUTexture* PostProcessChain::Render(RenderBackend& renderer, PostProcessContext const& context)
+RID PostProcessChain::Render(RenderBackend& renderer, PostProcessContext const& context)
 {
-	IntVec2 const fullResolution = g_engine->m_windowSystem->GetClientDimensions();
-
 	renderer.BindCamera(*context.m_camera);
-	renderer.SetBlendMode(BlendMode::OPAQUE);
-	renderer.SetRasterizerMode(RasterizerMode::SOLID_CULL_NONE);
-	renderer.SetDepthMode(DepthMode::READ_ONLY_ALWAYS);
 
-	GPUTexture* sceneColor  = context.m_sceneColor;
-	GPUTexture* sceneDepth  = context.m_sceneDepth;
-	GPUTexture* sceneNormal = context.m_sceneNormal;
+	RID sceneColor  = context.m_sceneColor;
+	RID sceneDepth  = context.m_sceneDepth;
+	RID sceneNormal = context.m_sceneNormal;
 
-	GPUTexture* ping = context.m_ping;
-	GPUTexture* pong = context.m_pong;
+	RID ping = context.m_ping;
+	RID pong = context.m_pong;
 
 	std::vector<PostProcessPass const*> enabledPasses;
 	enabledPasses.reserve(m_passes.size());
@@ -74,7 +73,7 @@ GPUTexture* PostProcessChain::Render(RenderBackend& renderer, PostProcessContext
 	for (PostProcessPass const& pass : m_passes)
 	{
 		if (pass.m_isEnabled && pass.m_postProcessShaderResource.IsValid()
-			&& !pass.m_postProcessShaderResource->IsEmpty())
+			&& ResolveShader(pass.m_postProcessShaderResource->GetShaderRID()) != nullptr)
 		{
 			enabledPasses.push_back(&pass);
 		}
@@ -84,11 +83,32 @@ GPUTexture* PostProcessChain::Render(RenderBackend& renderer, PostProcessContext
 	// We keep track of it so when case like
 	// PingPong ---> CustomOutput --(used as input in later pass)--> PingPong
 	// We can bind the correct texture as input for the later pass
-	GPUTexture* mainChainColorTexture = sceneColor;
+	RID mainChainColorTexture = sceneColor;
 
 	for (PostProcessPass const* pass : enabledPasses)
 	{
-		GPUTexture* outputTexture = nullptr;
+		RID outputTexture = RID::Invalid;
+
+		renderer.UnbindAllShaderResourceViews();
+		renderer.BindRenderTarget(static_cast<TextureData*>(nullptr));
+		renderer.BindConstantBuffer(nullptr, 6);
+		bool valid = true;
+		for (auto const& input : pass->m_customInputs)
+		{
+			if (input.IsValid() && ResolveTexture(GetCustomTexture(input.m_name)) == nullptr)
+			{
+				valid = false;
+			}
+		}
+		if (pass->HasCustomOutput() && ResolveTexture(GetCustomTexture(pass->m_customOutput.m_name)) == nullptr)
+		{
+			valid = false;
+		}
+		if (!valid)
+		{
+			ERR_PRINT("Postprocess pass references an invalid texture: " + pass->m_name);
+			continue;
+		}
 
 		if (pass->HasCustomInputs())
 		{
@@ -117,8 +137,8 @@ GPUTexture* PostProcessChain::Render(RenderBackend& renderer, PostProcessContext
 						customInput.m_slot,
 						PostProcessTextureSlot::MaxSamplerSlots - 1));
 
-				GPUTexture* customTexture = GetCustomTexture(customInput.m_name.c_str());
-				if (customTexture != nullptr)
+				RID customTexture = GetCustomTexture(customInput.m_name.c_str());
+				if (ResolveTexture(customTexture) != nullptr)
 				{
 					renderer.BindTexture(customTexture, customInput.m_slot);
 					renderer.BindSampler(SamplerMode::POINT_CLAMP, customInput.m_slot);
@@ -139,7 +159,7 @@ GPUTexture* PostProcessChain::Render(RenderBackend& renderer, PostProcessContext
 
 		renderer.BindRenderTarget(outputTexture);
 		renderer.BindPostProcessInputs(mainChainColorTexture, sceneDepth, sceneNormal);
-		renderer.DrawFullscreenTriangle(pass->m_postProcessShaderResource->GetShader(), pass->m_wideName.c_str());
+		renderer.DrawFullscreenTriangle(pass->m_postProcessShaderResource->GetShaderRID(), pass->m_wideName.c_str());
 		renderer.UnbindAllShaderResourceViews();
 
 		if (usesMainChainColor)
@@ -151,12 +171,12 @@ GPUTexture* PostProcessChain::Render(RenderBackend& renderer, PostProcessContext
 	return mainChainColorTexture;
 }
 
-void PostProcessChain::RegisterCustomTexture(std::string const& name, GPUTexture* texture)
+void PostProcessChain::RegisterCustomTexture(std::string const& name, RID texture)
 {
 	m_customTextures[name] = texture;
 }
 
-GPUTexture* PostProcessChain::GetCustomTexture(std::string const& name) const
+RID PostProcessChain::GetCustomTexture(std::string const& name) const
 {
 	auto found = m_customTextures.find(name);
 	if (found != m_customTextures.end())
@@ -164,5 +184,5 @@ GPUTexture* PostProcessChain::GetCustomTexture(std::string const& name) const
 		return found->second;
 	}
 
-	return nullptr;
+	return RID::Invalid;
 }

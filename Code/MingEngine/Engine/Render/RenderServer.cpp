@@ -144,9 +144,9 @@ void RenderServer::Startup()
 
 	// Engine-facing default resources live here, so other systems never reach into the Renderer.
 	// e.g. a mesh without a material, or a request without a shader, falls back to one of these
-	m_defaultUnlit      = m_renderer->GetBuiltinShaderResource("DefaultUnlit", BuiltinShaders::DefaultUnlit);
-	m_defaultUI         = m_renderer->GetBuiltinShaderResource("DefaultUI", BuiltinShaders::DefaultUI);
-	m_defaultLit        = m_renderer->GetBuiltinShaderResource("DefaultLit", BuiltinShaders::DefaultLit);
+	m_defaultUnlit      = GetBuiltinShaderResource("DefaultUnlit", BuiltinShaders::DefaultUnlit);
+	m_defaultUI         = GetBuiltinShaderResource("DefaultUI", BuiltinShaders::DefaultUI);
+	m_defaultLit        = GetBuiltinShaderResource("DefaultLit", BuiltinShaders::DefaultLit);
 	m_defaultMaterial   = CreateRef<StandardMaterial3D>();
 	m_defaultMaterial2D = CreateRef<StandardMaterial2D>();
 
@@ -173,6 +173,18 @@ void RenderServer::Shutdown()
 	if (WindowSystem* windowSystem = g_engine->m_windowSystem)
 	{
 		windowSystem->Disconnect("framebuffer_resized", Callable(this, "OnWindowResized"));
+	}
+
+	for (RID viewport : m_viewportOwner.GetRIDList())
+	{
+		for (auto& requests : m_viewportOwner.GetOrNull(viewport)->m_renderRequests)
+		{
+			requests.clear();
+		}
+	}
+	for (RID material : m_materialOwner.GetRIDList())
+	{
+		MaterialFree(material);
 	}
 
 	// 1) Detach light bases before releasing registered lights.
@@ -215,6 +227,13 @@ void RenderServer::Shutdown()
 	m_defaultUnlit      = nullptr;
 	m_defaultUI         = nullptr;
 
+	m_builtinShaderResources.clear();
+	for (RID shader : m_shaderOwner.GetRIDList())
+	{
+		ShaderFree(shader);
+	}
+	m_materialSources.clear();
+	m_transientMaterials.clear();
 	m_renderer->Shutdown();
 	m_started = false;
 }
@@ -227,6 +246,11 @@ void RenderServer::BeginFrame()
 void RenderServer::EndFrame()
 {
 	m_renderer->EndFrame();
+	for (RID material : m_transientMaterials)
+	{
+		MaterialFree(material);
+	}
+	m_transientMaterials.clear();
 }
 
 RID RenderServer::ViewportCreate()
@@ -318,6 +342,14 @@ void RenderServer::ViewportBeginFrame(RID viewport)
 	viewportData->m_pointLights.clear();
 }
 
+void RenderServer::ViewportSetPostProcessChain(RID viewport, PostProcessChain const& chain)
+{
+	if (ViewportData* data = m_viewportOwner.GetOrNull(viewport))
+	{
+		data->m_postProcessChain = chain;
+	}
+}
+
 void RenderServer::ViewportSetCamera(RID viewport, RID camera)
 {
 	ViewportData* viewportData = m_viewportOwner.GetOrNull(viewport);
@@ -347,21 +379,19 @@ void RenderServer::ViewportSubmitRenderRequest(RID viewport, RenderRequest const
 		return;
 	}
 
-	// Fill the default shader for requests that carry none, because the backend rejects a null one.
-	// e.g. a caller that only sets vertices, pass and blend state still gets a drawable request
 	RenderRequest preparedRequest = request;
-	if (preparedRequest.m_shader == nullptr)
+	if (!preparedRequest.m_material.IsValid())
 	{
-		preparedRequest.m_shader = m_defaultUnlit->GetShader();
+		preparedRequest.m_material = PrepareMaterial(*m_defaultMaterial);
 	}
 
 	viewportData->m_renderRequests[static_cast<size_t>(preparedRequest.m_pass)].push_back(preparedRequest);
 }
 
-GPUTexture* RenderServer::ViewportGetTexture(RID viewport) const
+RID RenderServer::ViewportGetTexture(RID viewport) const
 {
 	ViewportData const* viewportData = m_viewportOwner.GetOrNull(viewport);
-	return viewportData != nullptr ? viewportData->m_viewportOutputTexture : nullptr;
+	return viewportData != nullptr ? viewportData->m_viewportOutputTexture : RID::Invalid;
 }
 
 RID RenderServer::LightCreate(LightType type)
@@ -595,7 +625,8 @@ void RenderServer::PrepareCanvasLayerRequests(RID layer, RID viewport, ViewportD
 }
 
 void RenderServer::PrepareCanvasItemRequests(
-	RID itemRID, RID viewport, ViewportData* viewportData, Vector2 const& parentPosition, AABB2 const* parentClip)
+	RID itemRID, RID viewport, ViewportData* viewportData, Vector2 const& parentPosition, AABB2 const* parentClip,
+	TextureFilter parentFilter, TextureRepeat parentRepeat)
 {
 	CanvasItemData* item = m_canvasItemOwner.GetOrNull(itemRID);
 	if (item == nullptr || item->m_viewport != viewport || !item->m_visible)
@@ -605,6 +636,10 @@ void RenderServer::PrepareCanvasItemRequests(
 
 	Vector2 const     position = parentPosition + item->m_position;
 	MaterialResource* material = item->m_material.IsValid() ? item->m_material.Get() : m_defaultMaterial2D.Get();
+	TextureFilter filter = item->m_textureFilter != TextureFilter::Inherit ? item->m_textureFilter : parentFilter;
+	TextureRepeat repeat = item->m_textureRepeat != TextureRepeat::Inherit ? item->m_textureRepeat : parentRepeat;
+	auto baseMaterial = PrepareMaterial(*material);
+
 	AABB2             clip;
 	if (parentClip != nullptr)
 	{
@@ -654,7 +689,7 @@ void RenderServer::PrepareCanvasItemRequests(
 				RenderRequest request;
 				request.m_pass         = RenderRequestPass::UI;
 				request.m_vertexBuffer = command->vertexBuffer;
-				ApplyMaterialToRequest(*material, request);
+				request.m_material = baseMaterial;
 				viewportData->m_renderRequests[static_cast<size_t>(RenderRequestPass::UI)].push_back(request);
 				continue;
 			}
@@ -664,7 +699,7 @@ void RenderServer::PrepareCanvasItemRequests(
 			Rect2 const& rect    = rectCommand->rect;
 			Vector2      uvMin   = Vector2::Zero;
 			Vector2      uvMax   = Vector2::One;
-			GPUTexture*  texture = nullptr;
+			RID texture = RID::Invalid;
 
 			if (rectCommand->viewportTexture.IsValid())
 			{
@@ -674,24 +709,24 @@ void RenderServer::PrepareCanvasItemRequests(
 				}
 
 				texture = ViewportGetTexture(rectCommand->viewportTexture);
-				if (texture == nullptr)
+				if (!texture.IsValid())
 				{
 					continue;
 				}
 			}
 			else if (rectCommand->texture.IsValid())
 			{
-				TextureData* textureData = m_textureOwner.GetOrNull(rectCommand->texture->GetTextureRID());
+				TextureData* textureData = m_textureOwner.GetOrNull(rectCommand->texture);
 				if (textureData == nullptr || textureData->m_texture == nullptr)
 				{
 					continue;
 				}
 
-				texture = textureData->m_texture;
+				texture = rectCommand->texture;
 
 				if (rectCommand->hasRegion)
 				{
-					IntVec2 const dimensions = rectCommand->texture->GetDimensions();
+					IntVec2 const dimensions = textureData->GetDimensions();
 					if (dimensions.x <= 0 || dimensions.y <= 0)
 					{
 						continue;
@@ -706,7 +741,7 @@ void RenderServer::PrepareCanvasItemRequests(
 
 				if (rectCommand->isTiling)
 				{
-					IntVec2 const dimensions = rectCommand->texture->GetDimensions();
+					IntVec2 const dimensions = textureData->GetDimensions();
 					if (dimensions.x <= 0 || dimensions.y <= 0)
 					{
 						continue;
@@ -774,11 +809,20 @@ void RenderServer::PrepareCanvasItemRequests(
 			RenderRequest request;
 			request.m_pass         = RenderRequestPass::UI;
 			request.m_vertexBuffer = command->vertexBuffer;
-			ApplyMaterialToRequest(*material, request);
+			request.m_material = baseMaterial;
 
-			// The draw command overrides the material's diffuse texture, including nullptr to clear it.
-			// e.g. An untextured rectangle clears the material texture for this request only.
-			request.m_textures[SurfaceTextureSlot::Diffuse] = texture;
+			SamplerMode sampler = material->m_samplerMode;
+			if (texture.IsValid())
+			{
+				bool nearest = filter == TextureFilter::Inherit
+					? sampler == SamplerMode::POINT_CLAMP || sampler == SamplerMode::POINT_WRAP : filter == TextureFilter::Nearest;
+				bool wrap = repeat == TextureRepeat::Inherit
+					? sampler == SamplerMode::POINT_WRAP || sampler == SamplerMode::BILINEAR_WRAP : repeat == TextureRepeat::Enabled;
+				sampler = nearest ? (wrap ? SamplerMode::POINT_WRAP : SamplerMode::POINT_CLAMP)
+					: (wrap ? SamplerMode::BILINEAR_WRAP : SamplerMode::BILINEAR_CLAMP);
+			}
+			request.m_textureOverrides.push_back({SurfaceTextureSlot::Diffuse, texture, sampler});
+
 			viewportData->m_renderRequests[static_cast<size_t>(RenderRequestPass::UI)].push_back(request);
 		}
 	}
@@ -800,7 +844,7 @@ void RenderServer::PrepareCanvasItemRequests(
 
 	for (RID childRID : item->m_children)
 	{
-		PrepareCanvasItemRequests(childRID, viewport, viewportData, position, parentClip);
+		PrepareCanvasItemRequests(childRID, viewport, viewportData, position, parentClip, filter, repeat);
 	}
 }
 
@@ -809,39 +853,100 @@ void RenderServer::OnWindowResized(int width, int height)
 	m_renderer->ResizeBackBuffer(IntVec2(width, height));
 }
 
-Shader* RenderServer::CreateShader(std::string const& name, std::string const& source, std::string const& sourcePath)
+RID RenderServer::CreateShader(std::string const& name, std::string const& source, std::string const& sourcePath, ShaderConfig config)
 {
-	return m_renderer->CreateShader(name, source, sourcePath);
+	ShaderData* shader = m_renderer->CreateShader(name, source, sourcePath);
+	if (shader == nullptr)
+	{
+		return RID::Invalid;
+	}
+	config.m_name = name;
+	shader->m_config = std::move(config);
+	RID rid = m_shaderOwner.CreateRID();
+	m_shaderOwner.GetOrNull(rid)->Swap(*shader);
+	delete shader;
+	return rid;
 }
 
-Ref<ShaderResource> RenderServer::GetBuiltinShaderResource(std::string const& name, std::string_view source)
+ShaderData* RenderServer::GetShaderData(RID shader)
 {
-	return m_renderer->GetBuiltinShaderResource(name, source);
+	return m_shaderOwner.GetOrNull(shader);
 }
 
-Ref<ShaderResource> RenderServer::GetDefaultUnlitShaderResource() const
+TextureData* RenderServer::GetTextureData(RID texture)
 {
-	return m_defaultUnlit;
+	return m_textureOwner.GetOrNull(texture);
 }
 
-Ref<ShaderResource> RenderServer::GetDefaultLitShaderResource() const
+RID RenderServer::TextureRegister(TextureData* texture)
 {
-	return m_defaultLit;
+	if (texture == nullptr)
+	{
+		return RID::Invalid;
+	}
+	RID rid = m_textureOwner.CreateRID();
+	m_textureOwner.GetOrNull(rid)->Swap(*texture);
+	delete texture;
+	return rid;
 }
 
-Ref<MaterialResource> RenderServer::GetDefaultMaterialResource() const
+void RenderServer::ShaderFree(RID shader)
 {
-	return m_defaultMaterial;
+	m_shaderOwner.Free(shader);
 }
 
-GPUTexture* RenderServer::CreateGPUTexture(char const* name, IntVec2 dimensions, int bytesPerTexel, uint8_t const* data)
+void RenderServer::ShaderReplace(RID shader, RID replacement)
+{
+	ShaderData* target = m_shaderOwner.GetOrNull(shader);
+	ShaderData* source = m_shaderOwner.GetOrNull(replacement);
+	if (target != nullptr && source != nullptr && shader != replacement)
+	{
+		target->Swap(*source);
+		ShaderFree(replacement);
+	}
+}
+
+Ref<ShaderResource> RenderServer::GetBuiltinShaderResource(std::string const& name, std::string_view source, ShaderConfig config)
+{
+	if (name == "DefaultUI")
+	{
+		config.m_blendMode = BlendMode::ALPHA;
+		config.m_depthMode = DepthMode::READ_ONLY_ALWAYS;
+		config.m_rasterizerMode = RasterizerMode::SOLID_CULL_NONE;
+	}
+	else if (name == "PostProcessCopy")
+	{
+		config.m_depthMode = DepthMode::DISABLED;
+		config.m_rasterizerMode = RasterizerMode::SOLID_CULL_NONE;
+	}
+	std::string key = name + ":" + std::to_string(static_cast<int>(config.m_blendMode)) + ":"
+		+ std::to_string(static_cast<int>(config.m_depthMode)) + ":" + std::to_string(static_cast<int>(config.m_rasterizerMode));
+	auto found = m_builtinShaderResources.find(key);
+	if (found != m_builtinShaderResources.end())
+	{
+		return found->second;
+	}
+	RID shader = CreateShader(key, std::string(source), {}, config);
+	if (!shader.IsValid())
+	{
+		return {};
+	}
+	auto resource = CreateRef<ShaderResource>();
+	resource->SetName(name);
+	resource->SetUniforms(BuiltinShaders::GetMaterialUniforms(name == "DefaultUI"));
+	resource->SetShaderRID(shader);
+	m_builtinShaderResources.emplace(key, resource);
+	return resource;
+}
+
+RID RenderServer::CreateGPUTexture(char const* name, IntVec2 dimensions, int bytesPerTexel, uint8_t const* data)
 {
 	return m_renderer->CreateGPUTexture(name, dimensions, bytesPerTexel, data);
 }
 
-void RenderServer::DestroyTexture(GPUTexture* texture)
+void RenderServer::DestroyTexture(RID texture)
 {
-	m_renderer->DestroyTexture(texture);
+	TextureFree(texture);
 }
 
 VertexBuffer* RenderServer::CreateVertexBuffer(unsigned int size, unsigned int stride)
@@ -969,6 +1074,22 @@ void RenderServer::CanvasItemSetPosition(RID rid, Vector2 const& position)
 	}
 }
 
+void RenderServer::CanvasItemSetTextureFilter(RID item, TextureFilter filter)
+{
+	if (auto* data = m_canvasItemOwner.GetOrNull(item))
+	{
+		data->m_textureFilter = filter;
+	}
+}
+
+void RenderServer::CanvasItemSetTextureRepeat(RID item, TextureRepeat repeat)
+{
+	if (auto* data = m_canvasItemOwner.GetOrNull(item))
+	{
+		data->m_textureRepeat = repeat;
+	}
+}
+
 void RenderServer::CanvasItemSetMaterial(RID rid, Ref<MaterialResource> const& material)
 {
 	ERR_FAIL_COND_MSG(
@@ -1044,7 +1165,7 @@ void RenderServer::CanvasItemAddTriangles(RID rid, std::vector<Vertex> const& ve
 }
 
 void RenderServer::CanvasItemAddTextureRect(
-	RID rid, Ref<TextureResource> const& texture, Rect2 const& rect, bool isTiling, Color const& color)
+	RID rid, RID texture, Rect2 const& rect, bool isTiling, Color const& color)
 {
 	CanvasItemData* item = m_canvasItemOwner.GetOrNull(rid);
 	if (item == nullptr || !texture.IsValid() || rect.GetSize().x == 0.0f || rect.GetSize().y == 0.0f)
@@ -1061,7 +1182,7 @@ void RenderServer::CanvasItemAddTextureRect(
 }
 
 void RenderServer::CanvasItemAddTextureRectRegion(
-	RID rid, Ref<TextureResource> const& texture, Rect2 const& rect, Rect2 const& sourceRect, Color const& color)
+	RID rid, RID texture, Rect2 const& rect, Rect2 const& sourceRect, Color const& color)
 {
 	CanvasItemData* item = m_canvasItemOwner.GetOrNull(rid);
 	if (item == nullptr || !texture.IsValid() || rect.m_size.x <= 0.0f || rect.m_size.y <= 0.0f
@@ -1352,7 +1473,7 @@ RenderRequest RenderServer::BuildInstance3DRenderRequest(Instance3D const* insta
 
 		if (materialResource != nullptr)
 		{
-			ApplyMaterialToRequest(*materialResource, request);
+			request.m_material = PrepareMaterial(*materialResource);
 		}
 
 		break;
@@ -1371,48 +1492,76 @@ RenderRequest RenderServer::BuildInstance3DRenderRequest(Instance3D const* insta
 	return request;
 }
 
-void RenderServer::ApplyMaterialToRequest(MaterialResource& materialResource, RenderRequest& request)
+void RenderServer::MaterialFree(RID material)
 {
-	materialResource.PrepareShader();
-	materialResource.UpdateShaderCache();
-	request.m_materialParameterBytes.clear();
-	request.m_shader   = materialResource.m_shaderResource.IsValid() && !materialResource.m_shaderResource->IsEmpty()
-							 ? materialResource.m_shaderResource->GetShader()
-							 : m_defaultUnlit->GetShader();
-	if (materialResource.m_shaderResource.IsValid())
+	m_materialSources.erase(material);
+	m_materialOwner.Free(material);
+}
+
+MaterialData* RenderServer::GetMaterialData(RID material)
+{
+	auto found = m_materialSources.find(material);
+	if (found != m_materialSources.end())
 	{
-		for (MShaderUniform const& uniform : materialResource.m_shaderResource->GetUniforms())
+		auto* resource = ObjectDatabase::GetInstance<MaterialResource>(found->second);
+		if (resource == nullptr)
 		{
-			Variant const& value = materialResource.m_parameters.at(uniform.m_name);
+			return nullptr;
+		}
+		PrepareMaterial(*resource);
+	}
+	return m_materialOwner.GetOrNull(material);
+}
+
+RID RenderServer::MaterialCreateTransient(MaterialData const& data)
+{
+	RID rid = m_materialOwner.CreateRID(data);
+	m_transientMaterials.push_back(rid);
+	return rid;
+}
+
+RID RenderServer::PrepareMaterial(MaterialResource& resource)
+{
+	resource.PrepareShader();
+	resource.UpdateShaderCache();
+	if (!m_materialOwner.Exist(resource.m_materialRID))
+	{
+		resource.m_materialRID = m_materialOwner.CreateRID();
+		m_materialSources[resource.m_materialRID] = resource.GetObjectID();
+	}
+	auto& material = *m_materialOwner.GetOrNull(resource.m_materialRID);
+	RID shader = resource.m_shaderResource.IsValid() && !resource.m_shaderResource->IsEmpty()
+		? resource.m_shaderResource->GetShaderRID() : m_defaultUnlit->GetShaderRID();
+	uint64_t revision = resource.m_shaderResource.IsValid() ? resource.m_shaderResource->GetRevision() : 0;
+	if (material.m_revision == resource.m_renderRevision && material.m_shaderRevision == revision && material.m_shader == shader)
+	{
+		return resource.m_materialRID;
+	}
+	material = {};
+	material.m_shader = shader;
+	material.m_revision = resource.m_renderRevision;
+	material.m_shaderRevision = revision;
+	if (resource.m_shaderResource.IsValid())
+	{
+		for (auto const& uniform : resource.m_shaderResource->GetUniforms())
+		{
+			auto const& value = resource.m_parameters.at(uniform.m_name);
 			switch (uniform.m_binding)
 			{
 			case MShaderUniform::Binding::ConstantBuffer:
 			{
-				auto& bytes = request.m_materialParameterBytes;
+				auto& bytes = material.m_parameterBytes;
 				bytes.resize(std::max(bytes.size(), size_t(uniform.m_offset) + 16), 0);
 				void const* data = nullptr;
 				switch (value.GetType())
 				{
-				case Variant::Type::Int:
-					data = &value.As<int>();
-					break;
-				case Variant::Type::Float:
-					data = &value.As<float>();
-					break;
-				case Variant::Type::Vector2:
-					data = &value.As<Vector2>();
-					break;
-				case Variant::Type::Vector3:
-					data = &value.As<Vector3>();
-					break;
-				case Variant::Type::Vector4:
-					data = &value.As<Vector4>();
-					break;
-				case Variant::Type::Color:
-					data = &value.As<Color>();
-					break;
-				default:
-					break;
+				case Variant::Type::Int: data = &value.As<int>(); break;
+				case Variant::Type::Float: data = &value.As<float>(); break;
+				case Variant::Type::Vector2: data = &value.As<Vector2>(); break;
+				case Variant::Type::Vector3: data = &value.As<Vector3>(); break;
+				case Variant::Type::Vector4: data = &value.As<Vector4>(); break;
+				case Variant::Type::Color: data = &value.As<Color>(); break;
+				default: break;
 				}
 				if (data != nullptr)
 				{
@@ -1421,27 +1570,19 @@ void RenderServer::ApplyMaterialToRequest(MaterialResource& materialResource, Re
 				break;
 			}
 			case MShaderUniform::Binding::ModelColor:
-				request.m_tint = value.As<Color>();
+				material.m_tint = value.As<Color>();
 				break;
 			case MShaderUniform::Binding::Texture:
 			{
-				auto*        texture = dynamic_cast<TextureResource*>(value.As<Object*>());
-				TextureData* data = texture != nullptr ? m_textureOwner.GetOrNull(texture->GetTextureRID()) : nullptr;
-				if (uniform.m_textureSlot < SurfaceTextureSlot::Count)
-				{
-					request.m_textures[uniform.m_textureSlot] = data != nullptr ? data->m_texture : nullptr;
-				}
+				auto* texture = dynamic_cast<TextureResource*>(value.As<Object*>());
+				material.m_textures.push_back({uniform.m_textureSlot,
+					texture != nullptr ? texture->GetTextureRID() : RID::Invalid, resource.m_samplerMode});
 				break;
 			}
-			default:
-				break;
 			}
 		}
 	}
-	request.m_blendMode      = materialResource.m_blendMode;
-	request.m_depthMode      = materialResource.m_depthMode;
-	request.m_rasterizerMode = materialResource.m_rasterizerMode;
-	request.m_samplerMode    = materialResource.m_samplerMode;
+	return resource.m_materialRID;
 }
 
 RID RenderServer::RegisterVertexBuffer(VertexBuffer* vertexBuffer)
@@ -1605,80 +1746,47 @@ void RenderServer::MeshFree(RID mesh)
 	m_meshOwner.Free(mesh);
 }
 
-bool RenderServer::PrepareTextureData(TextureData& data, TextureResource const& textureResource)
+RID RenderServer::TextureCreate(TextureResource const& resource)
 {
-	// 1) Nothing can be uploaded while the Renderer is down.
-	// 2) A refresh must not keep the GPUTexture of the previous upload alive.
-	if (!m_started)
-	{
-		return false;
-	}
-
-	if (data.m_texture != nullptr)
-	{
-		m_renderer->DestroyTexture(data.m_texture);
-		data.m_texture = nullptr;
-	}
-
-	if (textureResource.IsEmpty())
-	{
-		return false;
-	}
-
-	data.m_texture = m_renderer->CreateGPUTexture(
-		textureResource.GetName().ToUtf8().c_str(),
-		textureResource.GetDimensions(),
-		textureResource.GetChannels(),
-		textureResource.GetImage()->GetRawData());
-
-	return data.m_texture != nullptr;
-}
-
-RID RenderServer::TextureCreate(TextureResource const& textureResource)
-{
-	if (!m_started)
+	if (!m_started || resource.IsEmpty())
 	{
 		return RID::Invalid;
 	}
-
-	RID          textureRID = m_textureOwner.CreateRID();
-	TextureData* data       = m_textureOwner.GetOrNull(textureRID);
-
-	if (!PrepareTextureData(*data, textureResource))
-	{
-		m_textureOwner.Free(textureRID);
-		return RID::Invalid;
-	}
-
-	return textureRID;
+	return CreateGPUTexture(resource.GetName().ToUtf8().c_str(), resource.GetDimensions(),
+		resource.GetChannels(), resource.GetImage()->GetRawData());
 }
 
-void RenderServer::TextureRefresh(RID texture, TextureResource const& textureResource)
+bool RenderServer::TextureRefresh(RID texture, TextureResource const& resource)
 {
-	TextureData* data = m_textureOwner.GetOrNull(texture);
-	if (data != nullptr)
+	auto* target = m_textureOwner.GetOrNull(texture);
+	if (target == nullptr)
 	{
-		PrepareTextureData(*data, textureResource);
+		return false;
 	}
+	RID replacement = TextureCreate(resource);
+	auto* source = m_textureOwner.GetOrNull(replacement);
+	if (source != nullptr)
+	{
+		target->Swap(*source);
+		TextureFree(replacement);
+		return true;
+	}
+	return false;
 }
 
 void RenderServer::TextureFree(RID texture)
 {
-	TextureData* data = m_textureOwner.GetOrNull(texture);
-	if (data == nullptr)
-	{
-		return;
-	}
-
-	// GPU resources can only be released while the Renderer is alive.
-	if (m_started && data->m_texture != nullptr)
-	{
-		m_renderer->DestroyTexture(data->m_texture);
-	}
-
-	data->m_texture = nullptr;
-
 	m_textureOwner.Free(texture);
+}
+
+RID RenderServer::TextureCreateRenderTarget(char const* name, IntVec2 dimensions)
+{
+	if (!m_started || dimensions.x <= 0 || dimensions.y <= 0)
+	{
+		return RID::Invalid;
+	}
+
+	return m_renderer->CreateRenderTargetTexture(name, dimensions);
 }
 
 RID RenderServer::ScenarioCreate()
@@ -1853,4 +1961,31 @@ void RenderServer::Instance3DSetMaterialOverride(RID instance, Ref<MaterialResou
 	{
 		data->m_materialOverride = material;
 	}
+}
+
+ShaderData* ResolveShader(RID shader)
+{
+	return g_engine != nullptr && g_engine->m_renderServer != nullptr
+		? g_engine->m_renderServer->GetShaderData(shader) : nullptr;
+}
+
+Ref<ShaderResource> RenderServer::GetDefaultUnlitShaderResource() const
+{
+	return m_defaultUnlit;
+}
+
+Ref<ShaderResource> RenderServer::GetDefaultLitShaderResource() const
+{
+	return m_defaultLit;
+}
+
+Ref<MaterialResource> RenderServer::GetDefaultMaterialResource() const
+{
+	return m_defaultMaterial;
+}
+
+TextureData* ResolveTexture(RID texture)
+{
+	return g_engine != nullptr && g_engine->m_renderServer != nullptr
+		? g_engine->m_renderServer->GetTextureData(texture) : nullptr;
 }

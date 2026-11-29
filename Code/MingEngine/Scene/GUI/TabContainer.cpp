@@ -51,6 +51,7 @@ void TabContainer::BindMethods()
 	BIND_THEME_ITEM(Theme::DataType::Color, TabContainer, font_disabled_color);
 	BIND_THEME_ITEM(Theme::DataType::Color, TabContainer, drop_mark_color);
 	BIND_THEME_ITEM(Theme::DataType::StyleBox, TabContainer, panel);
+	BIND_THEME_ITEM(Theme::DataType::StyleBox, TabContainer, tabbar);
 	BIND_THEME_ITEM(Theme::DataType::StyleBox, TabContainer, tab_normal);
 	BIND_THEME_ITEM(Theme::DataType::StyleBox, TabContainer, tab_hover);
 	BIND_THEME_ITEM(Theme::DataType::StyleBox, TabContainer, tab_selected);
@@ -515,7 +516,7 @@ void TabContainer::OnNotification(int notification)
 	case Notification_Draw:
 	{
 		DrawThemeStyleBox(
-			m_themeCache.tab_normal,
+			m_themeCache.tabbar.IsValid() ? m_themeCache.tabbar : m_themeCache.tab_normal,
 			AABB2(0.f, GetTabBarRect().m_mins.y, GetSize().x, GetTabBarRect().m_maxs.y));
 		DrawThemeStyleBox(
 			m_themeCache.panel,

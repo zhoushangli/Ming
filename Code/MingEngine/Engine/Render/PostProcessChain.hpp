@@ -7,7 +7,7 @@
 #include <string>
 #include <vector>
 
-class GPUTexture;
+struct TextureData;
 class Projection;
 class RenderBackend;
 
@@ -38,6 +38,7 @@ class PostProcessPass
 {
 public:
 	PostProcessPass(std::string const& passName, VirtualPath const& postProcessShaderVirtualPath);
+	PostProcessPass(std::string const& passName, Ref<ShaderResource> const& shader);
 	~PostProcessPass();
 
 	bool HasCustomOutput() const;
@@ -57,11 +58,11 @@ public:
 struct PostProcessContext
 {
 	Projection const* m_camera;
-	GPUTexture*       m_sceneColor;
-	GPUTexture*       m_sceneDepth;
-	GPUTexture*       m_sceneNormal;
-	GPUTexture*       m_ping;
-	GPUTexture*       m_pong;
+	RID       m_sceneColor;
+	RID       m_sceneDepth;
+	RID       m_sceneNormal;
+	RID       m_ping;
+	RID       m_pong;
 	IntVec2           m_outputResolution;
 };
 
@@ -72,12 +73,12 @@ public:
 	~PostProcessChain();
 
 	void        AddPass(PostProcessPass const& pass);
-	GPUTexture* Render(RenderBackend& renderer, PostProcessContext const& context);
+	RID Render(RenderBackend& renderer, PostProcessContext const& context);
 
-	void        RegisterCustomTexture(std::string const& name, GPUTexture* texture);
-	GPUTexture* GetCustomTexture(std::string const& name) const;
+	void        RegisterCustomTexture(std::string const& name, RID texture);
+	RID GetCustomTexture(std::string const& name) const;
 
 private:
 	std::vector<PostProcessPass>       m_passes;
-	std::map<std::string, GPUTexture*> m_customTextures;
+	std::map<std::string, RID> m_customTextures;
 };

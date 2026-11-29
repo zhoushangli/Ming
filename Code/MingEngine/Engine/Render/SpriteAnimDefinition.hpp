@@ -1,6 +1,6 @@
 #pragma once
 
-#include "MingEngine/Engine/Render/GPUTexture.hpp"
+#include "MingEngine/Engine/Render/SpriteSheet.hpp"
 
 enum class SpriteAnimPlaybackType
 {

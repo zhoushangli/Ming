@@ -18,8 +18,8 @@
 #include <vector>
 
 class IndexBuffer;
-class Shader;
-class GPUTexture;
+struct ShaderData;
+struct TextureData;
 class VertexBuffer;
 
 enum class RenderRequestPass
@@ -30,6 +30,75 @@ enum class RenderRequestPass
 	EditorOverlay,
 	UI,
 	Count
+};
+
+struct ID3D11VertexShader;
+struct ID3D11PixelShader;
+struct ID3D11InputLayout;
+struct ID3D11Texture2D;
+struct ID3D11ShaderResourceView;
+struct ID3D11RenderTargetView;
+struct ID3D11DepthStencilView;
+
+struct ShaderData
+{
+public:
+	explicit ShaderData(ShaderConfig const& config = {});
+	~ShaderData();
+
+	ShaderData(ShaderData const&)            = delete;
+	ShaderData& operator=(ShaderData const&) = delete;
+
+	std::string const& GetName() const;
+	void               Swap(ShaderData& other);
+
+public:
+	ShaderConfig        m_config;
+	ID3D11VertexShader* m_vertexShader   = nullptr;
+	ID3D11PixelShader*  m_fragmentShader = nullptr;
+	ID3D11InputLayout*  m_inputLayout    = nullptr;
+};
+
+struct TextureData
+{
+public:
+	TextureData();
+	~TextureData();
+
+	TextureData(TextureData const&)            = delete;
+	TextureData& operator=(TextureData const&) = delete;
+
+	void                      Swap(TextureData& other);
+	IntVec2                   GetDimensions() const { return m_dimensions; }
+	std::string const&        GetImageFilePath() const { return m_name; }
+	ID3D11ShaderResourceView* GetShaderResourceView() const { return m_shaderResourceView; }
+	ID3D11RenderTargetView*   GetRenderTargetView() const { return m_renderTargetView; }
+	ID3D11DepthStencilView*   GetDepthStencilView() const { return m_depthStencilView; }
+
+public:
+	std::string               m_name;
+	IntVec2                   m_dimensions;
+	ID3D11ShaderResourceView* m_shaderResourceView = nullptr;
+	ID3D11RenderTargetView*   m_renderTargetView   = nullptr;
+	ID3D11DepthStencilView*   m_depthStencilView   = nullptr;
+	ID3D11Texture2D*          m_texture            = nullptr;
+};
+
+struct MaterialTextureBinding
+{
+	unsigned int m_slot        = 0;
+	RID          m_texture     = RID::Invalid;
+	SamplerMode  m_samplerMode = SamplerMode::POINT_CLAMP;
+};
+
+struct MaterialData
+{
+	RID                                 m_shader = RID::Invalid;
+	Color                               m_tint   = Color::White;
+	std::vector<unsigned char>          m_parameterBytes;
+	std::vector<MaterialTextureBinding> m_textures;
+	uint64_t                            m_revision       = 0;
+	uint64_t                            m_shaderRevision = 0;
 };
 
 struct RenderRequest
@@ -45,31 +114,10 @@ public:
 
 	Matrix4x4 m_modelToWorld = Matrix4x4::Identity;
 
-	// Material tint of this request; requests without a material keep the white default.
-	// e.g. material parameter bindings supply the draw tint here
-	Color m_tint = Color::White;
-
-	VertexBuffer* m_vertexBuffer = nullptr;
-	IndexBuffer*  m_indexBuffer  = nullptr;
-
-	// Surface textures indexed by SurfaceTextureSlot; a null entry makes ExecuteRenderRequest() bind
-	// the Renderer default texture of that slot, e.g. white for Diffuse
-	std::array<GPUTexture*, PostProcessTextureSlot::MaxSamplerSlots> m_textures = {};
-
-	// Shader the request is drawn with; the backend rejects a null one when the request executes.
-	// e.g. the RenderServer fills the default unlit shader when the material or caller picked none
-	Shader* m_shader = nullptr;
-
-	// Material constants packed according to the selected shader layout.
-	// e.g. custom numeric uniforms are uploaded to b6 before this request is drawn
-	std::vector<unsigned char> m_materialParameterBytes;
-
-	// Draw states resolved from the material; the defaults below match MaterialResource defaults.
-	// e.g. a material with BlendMode::ALPHA arrives here as m_blendMode = BlendMode::ALPHA
-	BlendMode      m_blendMode      = BlendMode::OPAQUE;
-	DepthMode      m_depthMode      = DepthMode::READ_WRITE_LESS_EQUAL;
-	RasterizerMode m_rasterizerMode = RasterizerMode::SOLID_CULL_BACK;
-	SamplerMode    m_samplerMode    = SamplerMode::POINT_CLAMP;
+	VertexBuffer*                       m_vertexBuffer = nullptr;
+	IndexBuffer*                        m_indexBuffer  = nullptr;
+	RID                                 m_material     = RID::Invalid;
+	std::vector<MaterialTextureBinding> m_textureOverrides;
 };
 
 enum class LightType
@@ -125,13 +173,6 @@ struct IndexBufferData
 	IndexBuffer* m_indexBuffer = nullptr;
 };
 
-// One registered GPU texture the RenderServer owns, addressed by a Texture RID.
-// e.g. TextureCreate() stores the upload here and TextureFree() destroys it through the Renderer
-struct TextureData
-{
-	GPUTexture* m_texture = nullptr;
-};
-
 // One scenario owns the instances that are drawn together.
 // e.g. a Viewport holds a Scenario RID and Render() iterates m_instances of that Scenario
 struct ScenarioData
@@ -144,8 +185,8 @@ struct ScenarioData
 struct Instance3D
 {
 	Ref<MaterialResource> m_materialOverride;
-	RID m_base     = RID::Invalid;
-	RID m_scenario = RID::Invalid;
+	RID                   m_base     = RID::Invalid;
+	RID                   m_scenario = RID::Invalid;
 
 	Instance3DBaseType m_baseType = Instance3DBaseType::None;
 
@@ -218,12 +259,12 @@ public:
 	AABB2   m_outputRect       = AABB2::Unit;
 	Color   m_clearColor       = Color(47.f / 255.f, 54.f / 255.f, 65.f / 255.f, 1.f);
 
-	GPUTexture*      m_viewportOutputTexture = nullptr;
-	GPUTexture*      m_sceneColorTexture     = nullptr;
-	GPUTexture*      m_sceneDepthTexture     = nullptr;
-	GPUTexture*      m_sceneNormalTexture    = nullptr;
-	GPUTexture*      m_pingTexture           = nullptr;
-	GPUTexture*      m_pongTexture           = nullptr;
+	RID              m_viewportOutputTexture = RID::Invalid;
+	RID              m_sceneColorTexture     = RID::Invalid;
+	RID              m_sceneDepthTexture     = RID::Invalid;
+	RID              m_sceneNormalTexture    = RID::Invalid;
+	RID              m_pingTexture           = RID::Invalid;
+	RID              m_pongTexture           = RID::Invalid;
 	PostProcessChain m_postProcessChain;
 
 	LightInstance              m_directionalLight;
@@ -251,11 +292,11 @@ public:
 
 	struct CommandRect : Command
 	{
-		Rect2                rect;
-		Color                color = Color::White;
-		Ref<TextureResource> texture;
-		RID                  viewportTexture = RID::Invalid;
-		bool                 isTiling        = false;
+		Rect2 rect;
+		Color color           = Color::White;
+		RID   texture         = RID::Invalid;
+		RID   viewportTexture = RID::Invalid;
+		bool  isTiling        = false;
 
 		Rect2 sourceRect;
 		bool  hasRegion = false;
@@ -301,7 +342,9 @@ public:
 
 	Vector2               m_position = Vector2::Zero;
 	Ref<MaterialResource> m_material;
-	bool                  m_visible  = true;
+	TextureFilter         m_textureFilter = TextureFilter::Inherit;
+	TextureRepeat         m_textureRepeat = TextureRepeat::Inherit;
+	bool                  m_visible       = true;
 	std::vector<Command*> m_commands;
 };
 

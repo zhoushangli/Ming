@@ -1,3 +1,4 @@
+#include "MingEngine/Editor/UI/Inspector/EditorInspector.hpp"
 #include "MingEngine/Editor/UI/EditorUI.hpp"
 #include "MingEngine/Editor/EditorNode.hpp"
 #include "MingEngine/Scene/GUI/MenuBar.hpp"
@@ -43,6 +44,7 @@ void EditorUI::InitializeNative(EditorNode* owner)
 	ClassDatabase::RegisterClass<ScenePanel>();
 	ClassDatabase::RegisterClass<FileSystemPanel>();
 	ClassDatabase::RegisterClass<InspectorPanel>();
+	ClassDatabase::RegisterClass<EditorInspector>();
 	ClassDatabase::RegisterClass<ImportPanel>();
 	ClassDatabase::RegisterClass<ViewportPanel>();
 	ClassDatabase::RegisterClass<OutputPanel>();

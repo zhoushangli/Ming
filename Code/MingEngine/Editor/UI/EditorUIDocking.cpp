@@ -350,6 +350,7 @@ void EditorUI::UpdateNativeDocking()
 	{
 		slot->SetVisible(slot->GetPageCount() != 0);
 		slot->SetTabsAtBottom(slot->GetCurrentPage() == m_outputPanel);
+		slot->SetThemeTypeVariation(slot->GetCurrentPage() == m_outputPanel ? "EditorDockBottomTabs" : "EditorDockTabs");
 		for (Node* child : slot->GetTitleActions()->GetChildren())
 		{
 			if (child->GetName() == String("Collapse"))

@@ -20,15 +20,6 @@ public:
 	bool GetPropertyDefault(std::string const& name, Variant& value) override;
 	uint64_t GetPropertyListRevision() override;
 
-	void SetBlendMode(BlendMode value) { MaterialResource::SetBlendMode(value); }
-	BlendMode GetBlendMode() const { return m_blendMode; }
-
-	void SetDepthMode(DepthMode value) { MaterialResource::SetDepthMode(value); }
-	DepthMode GetDepthMode() const { return m_depthMode; }
-
-	void SetRasterizerMode(RasterizerMode value) { MaterialResource::SetRasterizerMode(value); }
-	RasterizerMode GetRasterizerMode() const { return m_rasterizerMode; }
-
 	void SetSamplerMode(SamplerMode value) { MaterialResource::SetSamplerMode(value); }
 	SamplerMode GetSamplerMode() const { return m_samplerMode; }
 

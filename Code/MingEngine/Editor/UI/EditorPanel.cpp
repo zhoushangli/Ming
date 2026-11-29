@@ -1,5 +1,6 @@
 #include "MingEngine/Editor/UI/EditorPanel.hpp"
 #include "MingEngine/Scene/Core/Viewport.hpp"
+#include "MingEngine/Scene/GUI/TabContainer.hpp"
 #include "MingEngine/Scene/GUI/ThemeDatabase.hpp"
 #include <algorithm>
 
@@ -14,6 +15,10 @@ EditorPanel::EditorPanel(char const* title, bool isOpen) : m_title(title), m_isO
 	SetSerializable(false);
 	SetClipContents(true);
 	SetVisible(isOpen);
+	AddThemeChangedCallback([this]()
+	{
+		Notification(Notification_Resized);
+	});
 }
 
 void EditorPanel::Initialize(EditorUIContext const& context)
@@ -77,7 +82,7 @@ Vector2 EditorPanel::GetInternalMinimumSize() const
 		}
 	}
 
-	return minimum;
+	return minimum + (m_themeCache.panel.IsValid() ? m_themeCache.panel->GetMinimumSize() : Vector2::Zero);
 }
 
 void EditorPanel::OnOpen([[maybe_unused]] UIData const& data)
@@ -95,15 +100,22 @@ void EditorPanel::OnNotification(int notification)
 	case Notification_Draw:
 		DrawThemeStyleBox(m_themeCache.panel, GetLocalRect());
 		break;
+	case Notification_Parented:
+		SetThemeTypeVariation(dynamic_cast<TabContainer*>(GetParent()) != nullptr ? "EditorDockPage" : "EditorPanel");
+		break;
 	case Notification_Resized:
+	{
+		AABB2 const content = m_themeCache.panel.IsValid()
+			? m_themeCache.panel->GetContentRect(GetLocalRect()) : GetLocalRect();
 		for (Node* child : GetChildren())
 		{
 			if (auto* control = dynamic_cast<Control*>(child))
 			{
-				control->SetPosition(Vector2::Zero);
-				control->UpdateSize(GetSize());
+				control->SetPosition(content.m_mins);
+				control->UpdateSize(content.GetDimensions());
 			}
 		}
 		break;
+	}
 	}
 }

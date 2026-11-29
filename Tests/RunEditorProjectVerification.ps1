@@ -1,6 +1,8 @@
 param(
     [switch]$SkipBuild,
     [switch]$ResourcesOnly,
+    [switch]$NestedInspectorOnly,
+    [switch]$PreviewNestedInspector,
     [switch]$PreviewShaderParameters,
     [switch]$ShaderHintsOnly,
     [switch]$BuildOnly
@@ -23,7 +25,7 @@ if (-not $SkipBuild)
 }
 
 $testObject = Join-Path $verificationDirectory 'EditorProjectVerification.obj'
-$executable = Join-Path $workspace $(if ($PreviewShaderParameters) { 'Run\ShaderParameterPreview.exe' } else { 'Run\EditorProjectVerification.exe' })
+$executable = Join-Path $workspace $(if ($PreviewNestedInspector) { 'Run\NestedInspectorPreview.exe' } elseif ($PreviewShaderParameters) { 'Run\ShaderParameterPreview.exe' } else { 'Run\EditorProjectVerification.exe' })
 $responsePath = Join-Path $verificationDirectory 'link.rsp'
 $objects = Get-ChildItem -LiteralPath $buildDirectory -Filter '*.obj' |
     Where-Object { $_.Name -notin @('Main_Windows.obj') } |
@@ -55,7 +57,15 @@ Push-Location (Join-Path $workspace 'Run')
 try
 {
     $verificationArguments = @()
-    if ($ShaderHintsOnly)
+    if ($NestedInspectorOnly)
+    {
+        $verificationArguments += '--verify-nested-inspector'
+    }
+    elseif ($PreviewNestedInspector)
+    {
+        $verificationArguments += '--preview-nested-inspector'
+    }
+    elseif ($ShaderHintsOnly)
     {
         $verificationArguments += '--verify-shader-hints'
     }
@@ -77,7 +87,7 @@ try
 finally
 {
     Pop-Location
-    if (-not $PreviewShaderParameters)
+    if (-not $PreviewShaderParameters -and -not $PreviewNestedInspector)
     {
         Remove-Item -LiteralPath $executable -Force
     }

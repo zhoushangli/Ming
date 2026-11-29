@@ -1,7 +1,7 @@
 #pragma once
 
 #include "MingEngine/Core/Render/Vertex.hpp"
-#include "MingEngine/Engine/Render/GPUTexture.hpp"
+#include "MingEngine/Engine/Render/SpriteSheet.hpp"
 
 enum class TextBoxMode
 {
@@ -14,7 +14,7 @@ class BitmapFont
 	friend class D3D11RenderBackend; // Only the Renderer can create new BitmapFont objects!
 
 public:
-	GPUTexture* GetTexture();
+	RID GetTexture();
 
 #pragma region 2D
 
@@ -60,7 +60,7 @@ protected:
 	float GetGlyphAspect(int glyphUnicode) const; // For now this will always return m_fontDefaultAspect
 
 private:
-	BitmapFont(char const* fontFilePathNameWithNoExtension, GPUTexture& fontTexture);
+	BitmapFont(char const* fontFilePathNameWithNoExtension, RID fontTexture);
 
 protected:
 	std::string m_fontFilePathNameWithNoExtension;

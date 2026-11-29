@@ -37,10 +37,11 @@ void EditorGizmoVisual3D::UploadGeometry(
 	}
 
 	auto* material = static_cast<ShaderMaterial*>(m_mesh->m_materialResource.Get());
-	material->SetShaderResource(server->GetBuiltinShaderResource(shaderName, shaderSource));
-	material->SetDepthMode(depth);
-	material->SetBlendMode(BlendMode::ALPHA);
-	material->SetRasterizerMode(RasterizerMode::SOLID_CULL_NONE);
+	ShaderConfig config;
+	config.m_blendMode = BlendMode::ALPHA;
+	config.m_depthMode = depth;
+	config.m_rasterizerMode = RasterizerMode::SOLID_CULL_NONE;
+	material->SetShaderResource(server->GetBuiltinShaderResource(shaderName, shaderSource, config));
 	m_mesh->m_vertexStride     = sizeof(Vertex);
 	m_mesh->m_vertexCount      = static_cast<uint32_t>(m_verts.size());
 	m_mesh->m_vertices.resize(m_verts.size() * sizeof(Vertex));

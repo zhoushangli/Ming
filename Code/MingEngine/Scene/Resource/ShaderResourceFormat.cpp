@@ -56,9 +56,9 @@ Ref<Resource> ShaderResourceLoader::Load(VirtualPath const& virtualPath)
 	shaderSource = BuiltinShaders::BuildSurfaceShaderSource(
 		parsed.m_source + "\n#line 1 \"Ming/DefaultCallbacks\"\n" + callbacks, physicalPath.string(), parsed.m_uniformSource);
 
-	Shader* shader =
-		g_engine->m_renderServer->CreateShader(virtualPath.GetString(), shaderSource, physicalPath.string());
-	if (shader == nullptr)
+	RID shader =
+		g_engine->m_renderServer->CreateShader(virtualPath.GetString(), shaderSource, physicalPath.string(), parsed.m_config);
+	if (!shader.IsValid())
 	{
 		ERR_PRINT("Failed to create MShader.");
 		return Ref<Resource>();
@@ -67,7 +67,7 @@ Ref<Resource> ShaderResourceLoader::Load(VirtualPath const& virtualPath)
 	Ref<ShaderResource> shaderResource = CreateRef<ShaderResource>();
 	shaderResource->SetVirtualPath(virtualPath);
 	shaderResource->SetName(physicalPath.stem().string());
-	shaderResource->SetShader(shader);
+	shaderResource->SetShaderRID(shader);
 	shaderResource->SetUniforms(std::move(parsed.m_uniforms));
 
 	return shaderResource;

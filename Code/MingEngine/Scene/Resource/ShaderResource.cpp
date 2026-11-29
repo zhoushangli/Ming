@@ -1,17 +1,22 @@
 #include "MingEngine/Scene/Resource/ShaderResource.hpp"
 
 #include <utility>
+#include "MingEngine/Engine/Application/Engine.hpp"
+#include "MingEngine/Engine/Render/RenderServer.hpp"
 
 ShaderResource::~ShaderResource()
 {
-	delete m_shader;
-	m_shader = nullptr;
+	SetShaderRID(RID::Invalid);
 }
 
 bool ShaderResource::MoveFrom(Resource&& other)
 {
 	ShaderResource* otherShader = dynamic_cast<ShaderResource*>(&other);
-	if (otherShader == nullptr)
+	if (otherShader == nullptr || otherShader == this)
+	{
+		return false;
+	}
+	if (m_shaderRID.IsValid() && !otherShader->m_shaderRID.IsValid())
 	{
 		return false;
 	}
@@ -20,9 +25,17 @@ bool ShaderResource::MoveFrom(Resource&& other)
 	m_virtualPath    = std::move(otherShader->m_virtualPath);
 	m_sourceFilePath = std::move(otherShader->m_sourceFilePath);
 
-	delete m_shader;
-	m_shader = nullptr;
-	std::swap(m_shader, otherShader->m_shader);
+	RenderServer* server = g_engine != nullptr ? g_engine->m_renderServer : nullptr;
+	if (server != nullptr && m_shaderRID.IsValid() && otherShader->m_shaderRID.IsValid())
+	{
+		server->ShaderReplace(m_shaderRID, otherShader->m_shaderRID);
+		otherShader->m_shaderRID = RID::Invalid;
+	}
+	else
+	{
+		SetShaderRID(otherShader->m_shaderRID);
+		otherShader->m_shaderRID = RID::Invalid;
+	}
 	m_uniforms = std::move(otherShader->m_uniforms);
 	++m_revision;
 
@@ -47,5 +60,19 @@ void ShaderResource::SetUniforms(std::vector<MShaderUniform> uniforms)
 	}
 
 	m_uniforms = std::move(uniforms);
+	++m_revision;
+}
+
+void ShaderResource::SetShaderRID(RID shader)
+{
+	if (m_shaderRID == shader)
+	{
+		return;
+	}
+	if (g_engine != nullptr && g_engine->m_renderServer != nullptr)
+	{
+		g_engine->m_renderServer->ShaderFree(m_shaderRID);
+	}
+	m_shaderRID = shader;
 	++m_revision;
 }

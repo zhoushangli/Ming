@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+class EditorInspector;
 class VBoxContainer;
 class Label;
 class Button;
@@ -28,8 +29,10 @@ public:
 	std::string               GetDisplayName() const;
 	void                      SetDisplayPrefix(std::string const& prefix);
 	void                      SetValueReader(std::function<Variant()> reader) { m_reader = std::move(reader); }
+	void                      SetInspector(EditorInspector* inspector) { m_inspector = inspector; }
+	virtual bool              FilterNested(std::string const&) { return false; }
 	void                      SetEditedObject(ObjectID id) { m_editedObject = id; }
-	void                      UpdateValue(Variant const& value);
+	virtual void              UpdateValue(Variant const& value);
 	void                      SetRevertValue(Variant const& value);
 	void                      SetRevertCallback(std::function<void()> callback, std::function<bool()> available)
 	{
@@ -38,7 +41,7 @@ public:
 	}
 	void                      SetContinuousEditCallbacks(
 		std::function<void()> started, ValueChangedCallback preview, std::function<void(bool)> ended);
-	void                      EndEditing(LineEdit::EditEndReason reason = LineEdit::EditEndReason::Interrupted);
+	virtual void              EndEditing(LineEdit::EditEndReason reason = LineEdit::EditEndReason::Interrupted);
 	bool                      CanAssignResource(VirtualPath const& path) const;
 	bool                      AssignResource(VirtualPath const& path);
 	bool                      Contains(Vector2 localPosition) const;
@@ -53,6 +56,7 @@ protected:
 	void           BuildColor();
 	void           BuildText(bool resource = false);
 	void           BuildResource();
+	virtual void   ResourcePressed();
 	void           ShowResourceMenu();
 	void           BuildBool();
 	void           BuildEnum();
@@ -64,6 +68,7 @@ protected:
 	void           SetComponent(int index, Variant const& value);
 
 protected:
+	EditorInspector*         m_inspector = nullptr;
 	PropertyInfo             m_info;
 	std::string              m_labelId;
 	std::string              m_displayPrefix;

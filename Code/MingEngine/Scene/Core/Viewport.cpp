@@ -1,5 +1,6 @@
 #include "MingEngine/Scene/Core/Viewport.hpp"
 #include "MingEngine/Scene/GUI/ScrollContainer.hpp"
+#include "MingEngine/Scene/GUI/SplitContainer.hpp"
 
 #include "MingEngine/Core/ErrorWarningAssert.hpp"
 #include "MingEngine/Engine/Application/Engine.hpp"
@@ -232,12 +233,29 @@ Control* Viewport::FindControlInSubtree(Node* node, Vector2 const& position) con
 		return nullptr;
 	}
 
+	auto* split = dynamic_cast<SplitContainer*>(node);
+	bool const grabber = split != nullptr && !split->IsDisabled()
+		&& split->GetMouseFilter() != Control::MouseFilter::Ignore
+		&& split->GetGrabberRect().GetWidth() > 0.f && split->GetGrabberRect().GetHeight() > 0.f
+		&& split->GetGrabberRect().IsPointInside(position - split->GetGlobalPosition());
 	for (auto it = children.rbegin(); it != children.rend(); ++it)
 	{
 		if (Control* hit = FindControlInSubtree(*it, position))
 		{
-			return hit;
+			auto* nestedSplit = dynamic_cast<SplitContainer*>(hit);
+			bool const nestedGrabber = nestedSplit != nullptr && !nestedSplit->IsDisabled()
+				&& nestedSplit->GetGrabberRect().GetWidth() > 0.f && nestedSplit->GetGrabberRect().GetHeight() > 0.f
+				&& nestedSplit->GetGrabberRect().IsPointInside(position - nestedSplit->GetGlobalPosition());
+			if (!grabber || nestedGrabber)
+			{
+				return hit;
+			}
 		}
+	}
+
+	if (grabber)
+	{
+		return split;
 	}
 
 	Control* control = dynamic_cast<Control*>(node);

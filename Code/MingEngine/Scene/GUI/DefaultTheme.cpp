@@ -171,6 +171,7 @@ Ref<Theme> CreateDefaultTheme()
 	theme->SetStyleBox("grabber_pressed", "ScrollContainer", box(accent, Color::Transparent, 0.f, 0.f, 0.f));
 
 	theme->SetConstant("separation", "SplitContainer", 3);
+	theme->SetConstant("minimum_grab_thickness", "SplitContainer", 0);
 	theme->SetConstant("grabber_length", "SplitContainer", 25);
 	theme->SetConstant("grabber_width", "SplitContainer", 1);
 	theme->SetConstant("grabber_separation", "SplitContainer", 4);
@@ -335,10 +336,11 @@ void ApplyThemeCornerRadii(Ref<Theme> const& theme)
 	}
 
 	for (char const* type :
-		 { "EditorPanel", "EditorViewportHeader", "EditorObjectBar", "EditorLogArea", "EditorDialogSidebar" })
+		 { "EditorViewportHeader", "EditorObjectBar", "EditorLogArea", "EditorDialogSidebar" })
 	{
 		apply(type, Square);
 	}
+	apply("EditorPanel", Panel);
 	apply("EditorInspectorClassHeader", Panel);
 	apply("EditorSceneTab", Control, true);
 	if (!theme->GetTypeVariationBase("EditorOutputTab").empty())

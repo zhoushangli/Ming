@@ -4,7 +4,9 @@
 #define NOMINMAX
 #include "MingEngine/Engine/Application/App.hpp"
 #include "MingEngine/Engine/Application/Engine.hpp"
-#include "MingEngine/Engine/Render/GPUTexture.hpp"
+#include "MingEngine/Engine/Render/SpriteSheet.hpp"
+#include "MingEngine/Engine/Render/RenderServer.hpp"
+#include "MingEngine/Engine/Render/BuiltinShaders.hpp"
 #include "MingEngine/Core/IO/ResourceLoader.hpp"
 #include "MingEngine/Scene/Core/SceneTree.hpp"
 #include "MingEngine/Scene/Core/Viewport.hpp"
@@ -19,6 +21,7 @@
 #include "ThirdParty/GLFW/glfw3.h"
 #include <d3d11.h>
 #include <wrl/client.h>
+#undef OPAQUE
 #include <filesystem>
 #include <fstream>
 #include <cstdio>
@@ -27,7 +30,7 @@
 
 namespace
 {
-class SnapshotMaterial : public ShaderMaterial
+class UpdatingMaterial : public ShaderMaterial
 {
 protected:
 	void PrepareShader() override
@@ -43,7 +46,7 @@ public:
 	Ref<ShaderMaterial> m_target;
 };
 
-Ref<SnapshotMaterial> snapshotMaterial;
+Ref<UpdatingMaterial> updatingMaterial;
 std::vector<Ref<ShaderMaterial>> parameterMaterials;
 std::vector<Label*> meshLabels;
 std::vector<Label*> materialLabels;
@@ -195,6 +198,30 @@ void VerifyParsing()
 	Check(material->GetShaderParameter("offset").IsEmpty(), "removed uniform is discarded");
 	material->SetShaderResource({});
 	Check(material->GetShaderParameter("added").IsEmpty(), "clearing shader clears parameters");
+    Check(parse("shader_type spatial;"), "render mode defaults parse");
+    Check(result.m_config.m_blendMode == BlendMode::OPAQUE
+        && result.m_config.m_depthMode == DepthMode::READ_WRITE_LESS_EQUAL
+        && result.m_config.m_rasterizerMode == RasterizerMode::SOLID_CULL_BACK, "default render modes match existing 3D defaults");
+    for (auto blend : {"blend_opaque", "blend_alpha", "blend_additive"})
+    {
+        for (auto depth : {"depth_disabled", "depth_read_only_always", "depth_read_only_less_equal", "depth_read_write_less_equal"})
+        {
+            for (auto raster : {"solid,cull_back", "solid,cull_disabled", "wireframe,cull_back", "wireframe,cull_disabled"})
+            {
+                Check(parse(std::string("shader_type spatial; render_mode ") + blend + "," + depth + "," + raster + ";"), "supported render mode combination");
+            }
+        }
+    }
+    for (auto invalid : {"render_mode unknown;", "render_mode blend_alpha,blend_opaque;", "render_mode cull_back,cull_back;",
+        "render_mode wireframe,solid;", "render_mode depth_disabled,depth_read_only_always;", "render_mode blend_alpha",
+        "render_mode cull_back; render_mode wireframe;", "void helper() {} render_mode cull_back;"})
+    {
+        Check(!parse(std::string("shader_type spatial;\n") + invalid) && error.find(":2:") != std::string::npos,
+            "invalid render modes report original source location");
+    }
+    Check(parse("shader_type spatial; uniform float x; render_mode blend_alpha,cull_disabled,wireframe; void fragment(inout FragmentContext f) {}")
+        && result.m_config.m_rasterizerMode == RasterizerMode::WIREFRAME_CULL_NONE
+        && result.m_source.find("render_mode") == std::string::npos, "state declaration is erased before HLSL compilation");
 	std::printf("MSHADER: PASS parser, defaults, signature validation, limits and material cache\n");
 }
 
@@ -211,7 +238,7 @@ void Populate(App& app)
 	sun->SetWorldForward(Vector3(0.f, 0.f, 1.f));
 	sun->SetIntensity(0.6f);
 	root->AddNode(sun);
-	auto makeMesh = [](Color const& color)
+	auto makeMesh = [](Color const& color, bool reversed = false)
 	{
 		auto surface = CreateRef<SurfaceTool>();
 		surface->SetColor(color);
@@ -224,7 +251,7 @@ void Populate(App& app)
 		surface->AddVertex(Vector3(0.6f, -0.6f, 0.5f));
 		for (uint32_t index : {0, 1, 2, 0, 2, 3})
 		{
-			surface->AddIndex(index);
+			surface->AddIndex(reversed ? 3 - index : index);
 		}
 		return surface->CreateMeshResource();
 	};
@@ -234,7 +261,7 @@ void Populate(App& app)
 	for (int i = 0; i < 6; ++i)
 	{
 		auto shader = Ref<ShaderResource>(ResourceLoader::Load(i < 3 ? shaders[i] : "res://Uniforms.mshader"));
-		Check(shader.IsValid() && shader->GetShader() != nullptr, "load MShader through ResourceLoader");
+		Check(shader.IsValid() && app.GetEngine()->m_renderServer->GetShaderData(shader->GetShaderRID()) != nullptr, "load MShader through ResourceLoader");
 		if (i >= 4)
 		{
 			Check(shader == parameterMaterials[0]->GetShaderResource(), "materials share the same cached ShaderResource");
@@ -242,15 +269,14 @@ void Populate(App& app)
 		Ref<ShaderMaterial> material;
 		if (i == 5)
 		{
-			snapshotMaterial = CreateRef<SnapshotMaterial>();
-			material = snapshotMaterial;
+			updatingMaterial = CreateRef<UpdatingMaterial>();
+			material = updatingMaterial;
 		}
 		else
 		{
 			material = CreateRef<ShaderMaterial>();
 		}
 		material->SetShaderResource(shader);
-		material->SetRasterizerMode(RasterizerMode::SOLID_CULL_NONE);
 		if (i >= 3)
 		{
 			parameterMaterials.push_back(material);
@@ -319,9 +345,8 @@ void Populate(App& app)
 		{
 			auto material = CreateRef<StandardMaterial3D>();
 			material->SetTint(Color(1.f, 180.f / 255.f, 60.f / 255.f));
-			material->SetRasterizerMode(RasterizerMode::SOLID_CULL_NONE);
 			auto* instance = MemNew<MeshInstance3D>();
-			instance->SetMeshResource(mesh);
+			instance->SetMeshResource(makeMesh(Color::White, true));
 			instance->SetMaterialOverride(material);
 			standardPreview = instance;
 			instance->SetLocalScale(Vector3(0.5f, 0.5f, 0.5f));
@@ -354,7 +379,7 @@ void VerifyImage(App& app, std::filesystem::path const& directory, bool updated 
 {
 	using Microsoft::WRL::ComPtr;
 	auto* viewport = static_cast<Viewport*>(app.GetEngine()->m_sceneSystem->GetSceneTree()->GetRoot());
-	auto* texture = app.GetEngine()->m_renderServer->ViewportGetTexture(viewport->GetViewportRID());
+	auto* texture = app.GetEngine()->m_renderServer->GetTextureData(app.GetEngine()->m_renderServer->ViewportGetTexture(viewport->GetViewportRID()));
 	Check(texture != nullptr, "rendered viewport texture");
 	ComPtr<ID3D11Resource> resource;
 	texture->GetShaderResourceView()->GetResource(&resource);
@@ -419,6 +444,344 @@ void VerifyImage(App& app, std::filesystem::path const& directory, bool updated 
 }
 }
 
+void VerifyRenderData(App& app)
+{
+    auto* server = app.GetEngine()->m_renderServer;
+    auto material = CreateRef<ShaderMaterial>();
+    auto shader = Ref<ShaderResource>(ResourceLoader::LoadUncached("res://Uniforms.mshader"));
+    material->SetShaderResource(shader);
+    RID materialRID = server->PrepareMaterial(*material);
+    auto originalBytes = server->GetMaterialData(materialRID)->m_parameterBytes;
+    Check(materialRID == server->PrepareMaterial(*material), "unchanged material reuses its RID");
+    Check(material->SetShaderParameter("rgb", Vector3(0.3f, 0.4f, 0.5f)), "update registered material parameter");
+    Check(server->GetMaterialData(materialRID)->m_parameterBytes != originalBytes,
+        "draw-time lookup packs the latest parameter values without another submission");
+    Check(material->ClearShaderParameterOverride("rgb")
+        && server->GetMaterialData(materialRID)->m_parameterBytes == originalBytes, "reset updates registered values");
+    auto donor = CreateRef<ShaderMaterial>();
+    donor->SetShaderResource(shader);
+    Check(donor->SetShaderParameter("rgb", Vector3(0.6f, 0.2f, 0.1f)) && material->MoveFrom(std::move(*donor.Get())),
+        "replace existing material contents");
+    Check(materialRID == material->GetMaterialRID() && server->GetMaterialData(materialRID)->m_parameterBytes != originalBytes,
+        "MoveFrom preserves the material RID and refreshes its data");
+    RID shaderRID = shader->GetShaderRID();
+    auto replacement = Ref<ShaderResource>(ResourceLoader::LoadUncached("res://Uniforms.mshader"));
+    RID donorRID = replacement->GetShaderRID();
+    Check(shader->MoveFrom(std::move(*replacement.Get())) && shader->GetShaderRID() == shaderRID
+        && server->GetShaderData(donorRID) == nullptr, "shader reload preserves target RID and releases donor registration");
+    Check(server->GetMaterialData(materialRID)->m_shader == shaderRID, "material keeps its shader RID after reload");
+    auto emptyShader = CreateRef<ShaderResource>();
+    Check(!shader->MoveFrom(std::move(*emptyShader.Get())) && shader->GetShaderRID() == shaderRID
+        && server->GetShaderData(shaderRID) != nullptr, "invalid shader replacement preserves the working GPU data");
+    auto image = CreateRef<::Image>();
+    Check(image->LoadFromRGBA8(IntVec2(1, 1), {255, 0, 0, 255}), "texture fixture image");
+    auto texture = CreateRef<TextureResource>();
+    texture->m_image = image;
+    Check(texture->InitGPUResources(), "texture upload");
+    RID textureRID = texture->GetTextureRID();
+    auto emptyTexture = CreateRef<TextureResource>();
+    Check(!texture->MoveFrom(std::move(*emptyTexture.Get())) && texture->GetTextureRID() == textureRID
+        && texture->GetDimensions() == IntVec2(1, 1), "failed texture replacement preserves GPU data and image metadata");
+    auto surface = CreateRef<StandardMaterial3D>();
+    surface->SetDiffuseTexture(texture);
+    RID textured = server->PrepareMaterial(*surface);
+    Check(image->LoadFromRGBA8(IntVec2(2, 1), {0, 0, 255, 255, 0, 0, 255, 255}) && texture->InitGPUResources(), "refresh texture");
+    Check(texture->GetTextureRID() == textureRID && server->GetTextureData(textureRID)->GetDimensions() == IntVec2(2, 1)
+        && server->GetMaterialData(textured)->m_textures[0].m_texture == textureRID, "texture refresh keeps stable RID and latest GPU payload");
+    image->LoadFromRGBA8(IntVec2(1, 1), {255, 0, 0, 255});
+    auto second = CreateRef<TextureResource>();
+    second->m_image = image;
+    Check(second->InitGPUResources(), "second texture registration");
+    surface = nullptr;
+    texture = nullptr;
+    Check(server->GetMaterialData(textured) == nullptr && server->GetTextureData(textureRID) == nullptr,
+        "released resources invalidate their render registrations");
+    server->TextureFree(textureRID);
+    server->ShaderFree(donorRID);
+    Check(server->GetTextureData(second->GetTextureRID()) != nullptr, "stale RID cannot free a newer registration");
+    Check(!material->HasMethod("SetBlendMode") && !surface.IsValid(), "materials have no state override API");
+    std::printf("RENDER_DATA: PASS stable RIDs, latest values, reload and explicit lifetimes\n");
+}
+
+Color ReadPixel(RenderServer& server, RID texture, int x = 20, int y = 32)
+{
+    using Microsoft::WRL::ComPtr;
+    auto* data = server.GetTextureData(texture);
+    Check(data != nullptr, "readback texture RID is registered");
+    ComPtr<ID3D11Resource> resource;
+    data->GetShaderResourceView()->GetResource(&resource);
+    ComPtr<ID3D11Texture2D> source;
+    Check(SUCCEEDED(resource.As(&source)), "readback resource is a texture");
+    D3D11_TEXTURE2D_DESC desc;
+    source->GetDesc(&desc);
+    desc.Usage = D3D11_USAGE_STAGING;
+    desc.BindFlags = 0;
+    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    ComPtr<ID3D11Device> device;
+    source->GetDevice(&device);
+    ComPtr<ID3D11DeviceContext> context;
+    device->GetImmediateContext(&context);
+    ComPtr<ID3D11Texture2D> staging;
+    Check(SUCCEEDED(device->CreateTexture2D(&desc, nullptr, &staging)), "create readback staging texture");
+    context->CopyResource(staging.Get(), source.Get());
+    D3D11_MAPPED_SUBRESOURCE mapped;
+    Check(SUCCEEDED(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped)), "map rendered pixel");
+    auto* pixel = static_cast<unsigned char*>(mapped.pData) + mapped.RowPitch * y + 4 * x;
+    Color result(pixel[0] / 255.f, pixel[1] / 255.f, pixel[2] / 255.f, pixel[3] / 255.f);
+    context->Unmap(staging.Get(), 0);
+    return result;
+}
+
+void VerifyCanvasTextureRIDs(App& app)
+{
+    auto& server = *app.GetEngine()->m_renderServer;
+    RID viewport = server.ViewportCreate();
+    server.ViewportSetResolution(viewport, IntVec2(64, 64));
+    server.ViewportSetActive(viewport, true);
+    server.ViewportSetClearColor(viewport, Color::Blue);
+    RID parent = server.CanvasItemCreate();
+    RID item = server.CanvasItemCreate();
+    RID layer = server.CanvasLayerCreate();
+    server.CanvasLayerSetViewport(layer, viewport);
+    server.CanvasItemSetViewport(parent, viewport);
+    server.CanvasLayerAddChild(layer, parent);
+    server.CanvasItemSetViewport(item, viewport);
+    server.CanvasItemSetParent(item, parent);
+    server.CanvasItemSetTextureFilter(parent, TextureFilter::Nearest);
+    server.CanvasItemSetTextureRepeat(parent, TextureRepeat::Enabled);
+    auto image = CreateRef<Image>();
+    Check(image->LoadFromRGBA8(IntVec2(2, 1), {255, 0, 0, 255, 0, 255, 0, 255}), "canvas RID fixture image");
+    auto texture = CreateRef<TextureResource>();
+    texture->m_image = image;
+    Check(texture->InitGPUResources(), "canvas RID fixture upload");
+    RID textureRID = texture->GetTextureRID();
+    Rect2 rect {Vector2::Zero, Vector2(64, 64)};
+    auto draw = [&]()
+    {
+        server.Render();
+        return ReadPixel(server, server.ViewportGetTexture(viewport), 20, 32);
+    };
+    server.CanvasItemAddTextureRect(item, textureRID, rect);
+    Check(draw().r > 0.95f, "canvas RID ordinary texture and inherited nearest filter");
+    server.CanvasItemClear(item);
+    server.CanvasItemAddTextureRectRegion(item, textureRID, rect, Rect2 {Vector2(1, 0), Vector2(1, 1)}, Color::White);
+    Check(draw().g > 0.95f, "canvas RID region uses texture dimensions");
+    server.CanvasItemClear(item);
+    server.CanvasItemAddTextureRect(item, textureRID, rect, true);
+    Check(draw().r > 0.95f, "canvas RID tiling uses inherited repeat");
+    server.CanvasItemSetTextureRepeat(item, TextureRepeat::Disabled);
+    Check(draw().g > 0.95f, "canvas repeat change updates sampler binding");
+    server.CanvasItemSetTextureRepeat(item, TextureRepeat::Inherit);
+    Check(image->LoadFromRGBA8(IntVec2(1, 1), {0, 255, 0, 255}) && texture->InitGPUResources(), "refresh canvas texture dimensions");
+    Check(texture->GetTextureRID() == textureRID && draw().g > 0.95f, "retained command resolves refreshed texture by stable RID");
+    texture = nullptr;
+    Check(server.GetTextureData(textureRID) == nullptr && draw().b > 0.95f, "command does not retain resource and released RID is skipped");
+    server.CanvasItemClear(item);
+    server.CanvasItemAddRect(item, AABB2(Vector2::Zero, Vector2(64, 64)), Color::Red);
+    Check(draw().r > 0.95f, "untextured canvas rectangle remains visible");
+    RID destination = server.ViewportCreate();
+    server.ViewportSetResolution(destination, IntVec2(64, 64));
+    server.ViewportSetActive(destination, true);
+    RID viewportItem = server.CanvasItemCreate();
+    RID destinationLayer = server.CanvasLayerCreate();
+    server.CanvasLayerSetViewport(destinationLayer, destination);
+    server.CanvasItemSetViewport(viewportItem, destination);
+    server.CanvasLayerAddChild(destinationLayer, viewportItem);
+    server.CanvasItemAddViewportRect(viewportItem, viewport, rect);
+    server.Render();
+    Check(ReadPixel(server, server.ViewportGetTexture(destination)).r > 0.95f, "viewport RID resolves its output texture");
+    server.CanvasItemFree(viewportItem);
+    server.CanvasLayerFree(destinationLayer);
+    server.ViewportFree(destination);
+    server.CanvasItemFree(item);
+    server.CanvasItemFree(parent);
+    server.CanvasLayerFree(layer);
+    server.ViewportFree(viewport);
+    std::printf("CANVAS_TEXTURE_RID: PASS sampling, region, tiling, refresh, lifetime and viewport\n");
+}
+
+void VerifyPipelineAndPostProcess(App& app)
+{
+    auto& server = *app.GetEngine()->m_renderServer;
+    RID viewport = server.ViewportCreate();
+    RID camera = server.CameraCreate();
+    RID scenario = server.ScenarioCreate();
+    server.ViewportSetResolution(viewport, IntVec2(64, 64));
+    server.ViewportSetActive(viewport, true);
+    server.CameraSetOrthographic(camera, 2.f, 0.f, 1.f);
+    server.ViewportSetCamera(viewport, camera);
+    server.ViewportSetScenario(viewport, scenario);
+    server.ViewportSetClearColor(viewport, Color::Blue);
+    auto makeMesh = [](float depth, bool reversed)
+    {
+        auto surface = CreateRef<SurfaceTool>();
+        surface->AddVertex(Vector3(0.25f, 0.25f, depth));
+        surface->AddVertex(Vector3(0.25f, 1.75f, depth));
+        surface->AddVertex(Vector3(1.75f, 1.75f, depth));
+        surface->AddVertex(Vector3(1.75f, 0.25f, depth));
+        for (uint32_t index : {0, 1, 2, 0, 2, 3})
+        {
+            surface->AddIndex(reversed ? 3 - index : index);
+        }
+        return surface->CreateMeshResource();
+    };
+    auto front = makeMesh(0.25f, false);
+    auto back = makeMesh(0.75f, false);
+    auto reversed = makeMesh(0.25f, true);
+    auto red = CreateRef<ShaderMaterial>();
+    auto green = CreateRef<ShaderMaterial>();
+    auto select = [&](Ref<ShaderMaterial> const& material, char const* modes, Color color)
+    {
+        MShaderParseResult parsed;
+        std::string error;
+        Check(MShaderParser::Parse(std::string("shader_type spatial; render_mode ") + modes + ";", "Pipeline.mshader", parsed, error), "parse pipeline fixture");
+        material->SetShaderResource(server.GetBuiltinShaderResource("PipelineFixture", BuiltinShaders::DefaultUnlit, parsed.m_config));
+        Check(material->SetShaderParameter("tint", color), "set pipeline fixture tint");
+    };
+    front->SetMaterial(red);
+    reversed->SetMaterial(red);
+    back->SetMaterial(green);
+    RID first = server.Instance3DCreate();
+    RID second = server.Instance3DCreate();
+    server.Instance3DSetBase(first, front->GetMeshRID());
+    server.Instance3DSetBase(second, back->GetMeshRID());
+    server.Instance3DSetScenario(first, scenario);
+    server.Instance3DSetScenario(second, scenario);
+    server.Instance3DSetRenderPriority(first, 0);
+    server.Instance3DSetRenderPriority(second, 1);
+    server.Instance3DSetVisible(second, false);
+    auto draw = [&]()
+    {
+        server.Render();
+        return ReadPixel(server, server.ViewportGetTexture(viewport));
+    };
+    select(red, "blend_opaque,depth_disabled,cull_disabled", Color(1, 0, 0, 0.5f));
+    auto pixel = draw();
+    Check(pixel.r > 0.95f && pixel.b < 0.05f, "opaque shader replaces destination color");
+    select(red, "blend_alpha,depth_disabled,cull_disabled", Color(1, 0, 0, 0.5f));
+    pixel = draw();
+    Check(std::abs(pixel.r - 0.5f) < 0.03f && std::abs(pixel.b - 0.5f) < 0.03f, "alpha shader blends source and destination");
+    select(red, "blend_additive,depth_disabled,cull_disabled", Color(1, 0, 0, 0.5f));
+    pixel = draw();
+    Check(std::abs(pixel.r - 0.5f) < 0.03f && pixel.b > 0.95f, "additive shader keeps destination color");
+
+    server.Instance3DSetVisible(second, true);
+    select(red, "depth_read_write_less_equal,cull_disabled", Color::Red);
+    for (auto mode : {"depth_disabled", "depth_read_only_always", "depth_read_only_less_equal", "depth_read_write_less_equal"})
+    {
+        select(green, (std::string(mode) + ",cull_disabled").c_str(), Color::Green);
+        pixel = draw();
+        bool bypass = std::string(mode) == "depth_disabled" || std::string(mode) == "depth_read_only_always";
+        Check(bypass ? pixel.g > 0.95f : pixel.r > 0.95f, "shader depth test controls occluded geometry");
+    }
+    select(green, "depth_read_write_less_equal,cull_disabled", Color::Green);
+    for (auto mode : {"depth_disabled", "depth_read_only_always", "depth_read_only_less_equal", "depth_read_write_less_equal"})
+    {
+        select(red, (std::string(mode) + ",cull_disabled").c_str(), Color::Red);
+        pixel = draw();
+        Check(std::string(mode) == "depth_read_write_less_equal" ? pixel.r > 0.95f : pixel.g > 0.95f,
+            "only depth writing prevents the later farther draw");
+    }
+    server.Instance3DSetVisible(second, false);
+    select(red, "depth_disabled,cull_back", Color::Red);
+    bool winding = draw().r > 0.95f;
+    server.Instance3DSetBase(first, reversed->GetMeshRID());
+    Check((draw().r > 0.95f) != winding, "backface culling rejects the opposite winding");
+    select(red, "depth_disabled,cull_disabled", Color::Red);
+    Check(draw().r > 0.95f, "disabled culling draws the reversed face");
+    select(red, "depth_disabled,cull_disabled,wireframe", Color::Red);
+    Check(draw().b > 0.95f, "wireframe leaves triangle interiors unfilled");
+    select(red, "depth_disabled,cull_disabled,solid", Color::Red);
+
+    ShaderConfig config;
+    config.m_depthMode = DepthMode::READ_ONLY_ALWAYS;
+    config.m_rasterizerMode = RasterizerMode::SOLID_CULL_NONE;
+    std::string greenSource(BuiltinShaders::PostProcessCopy);
+    greenSource.replace(greenSource.find("return textureColor;"), std::string("return textureColor;").size(), "return float4(0,1,0,1);");
+    auto solid = server.GetBuiltinShaderResource("PostProcessGreenFixture", greenSource, config);
+    auto copy = server.GetBuiltinShaderResource("PostProcessFixture", BuiltinShaders::PostProcessCopy, config);
+    PostProcessChain chain;
+    chain.AddPass(PostProcessPass("Single", solid));
+    server.ViewportSetPostProcessChain(viewport, chain);
+    Check(draw().g > 0.95f, "single postprocess pass draws with ShaderData states");
+    RID custom = server.TextureCreateRenderTarget("CustomFixture", IntVec2(64, 64));
+    std::string customSource(BuiltinShaders::PostProcessCopy);
+    customSource.insert(customSource.find("struct VS_INPUT"), "Texture2D CustomTexture : register(t8);\nSamplerState CustomSampler : register(s8);\n");
+    customSource.replace(customSource.find("return textureColor;"), std::string("return textureColor;").size(), "return CustomTexture.Sample(CustomSampler,input.uv);");
+    auto customShader = server.GetBuiltinShaderResource("PostProcessCustomFixture", customSource, config);
+    chain = PostProcessChain();
+    chain.RegisterCustomTexture("Intermediate", custom);
+    PostProcessPass output("CustomOutput", solid);
+    output.m_customOutput = OutputTextureRef("Intermediate");
+    chain.AddPass(output);
+    PostProcessPass input("CustomInput", customShader);
+    input.m_customInputs.emplace_back("Intermediate", 8);
+    chain.AddPass(input);
+    chain.AddPass(PostProcessPass("PingPong", copy));
+    server.ViewportSetPostProcessChain(viewport, chain);
+    Check(draw().g > 0.95f, "custom output, slot eight input and ping pong retain the main chain");
+    server.TextureFree(custom);
+    Check(draw().r > 0.95f, "invalid custom textures skip passes without corrupting main color");
+    server.ViewportSetPostProcessChain(viewport, PostProcessChain());
+    Check(draw().r > 0.95f, "surface draw recovers after postprocess bindings");
+    auto samplerImage = CreateRef<Image>();
+    Check(samplerImage->LoadFromRGBA8(IntVec2(2, 1), {0, 0, 0, 255, 255, 255, 255, 255}), "sampler fixture image");
+    auto samplerTexture = CreateRef<TextureResource>();
+    samplerTexture->m_image = samplerImage;
+    Check(samplerTexture->InitGPUResources(), "sampler fixture upload");
+    std::string samplerSource = BuiltinShaders::BuildSurfaceShaderSource(
+        "void vertex(inout VertexContext v) {}\n"
+        "void fragment(inout FragmentContext f) { f.color = float4("
+        "DiffuseTexture.Sample(PointClampSampler,float2(1.375,0.5)).r,"
+        "DiffuseTexture.Sample(BilinearClampSampler,float2(0.375,0.5)).r,"
+        "DiffuseTexture.Sample(PointWrapSampler,float2(1.375,0.5)).r,"
+        "DiffuseTexture.Sample(BilinearWrapSampler,float2(1.375,0.5)).r); }\n",
+        "FixedSamplers.hlsl");
+    std::string litOutput = "output.color = float4(f.color.rgb * lighting.diffuse + lighting.specular, f.color.a);";
+    samplerSource.replace(samplerSource.find(litOutput), litOutput.size(), "output.color = f.color;");
+    ShaderConfig samplerConfig;
+    samplerConfig.m_depthMode = DepthMode::DISABLED;
+    samplerConfig.m_rasterizerMode = RasterizerMode::SOLID_CULL_NONE;
+    auto samplerShader = server.GetBuiltinShaderResource("FixedSamplerFixture", samplerSource, samplerConfig);
+    Check(samplerShader.IsValid(), "surface source with four fixed samplers compiles");
+    for (SamplerMode mode : {SamplerMode::POINT_CLAMP, SamplerMode::BILINEAR_WRAP})
+    {
+        red->SetShaderResource(samplerShader);
+        red->SetSamplerMode(mode);
+        Check(red->SetShaderParameter("diffuse_texture", Variant::FromRef(samplerTexture.Get())), "set sampler fixture texture");
+        pixel = draw();
+        Check(pixel.r > 0.98f && std::abs(pixel.g - 0.25f) < 0.02f && pixel.b < 0.02f
+            && std::abs(pixel.a - 0.25f) < 0.02f, "fixed samplers retain filtering and repeat across material switches");
+        select(red, "blend_opaque,depth_disabled,cull_disabled", Color::Red);
+        Check(red->SetShaderParameter("diffuse_texture", Variant::FromRef(nullptr)), "restore ordinary material white fallback");
+        Check(draw().r > 0.95f, "ordinary material draw recovers between fixed sampler draws");
+    }
+    auto standard = CreateRef<StandardMaterial3D>();
+    RID standardRID = server.PrepareMaterial(*standard);
+    RID generated = server.GetMaterialData(standardRID)->m_shader;
+    Check(server.GetShaderData(generated) != nullptr
+        && generated != server.GetDefaultLitShaderResource()->GetShaderRID(), "standard 3D owns a generated shader");
+    standard->SetTint(Color::Green);
+    standard->SetDiffuseTexture(samplerTexture);
+    standard->SetSamplerMode(SamplerMode::BILINEAR_WRAP);
+    Check(server.PrepareMaterial(*standard) == standardRID
+        && server.GetMaterialData(standardRID)->m_shader == generated, "parameter and sampling updates reuse generated shader");
+    auto otherStandard = CreateRef<StandardMaterial3D>();
+    Check(server.GetMaterialData(server.PrepareMaterial(*otherStandard))->m_shader != generated,
+        "standard 3D instances own independent generated results");
+    RID outputRID = server.ViewportGetTexture(viewport);
+    server.ViewportSetResolution(viewport, IntVec2(80, 80));
+    Check(server.ViewportGetTexture(viewport) == outputRID
+        && server.GetTextureData(outputRID)->GetDimensions() == IntVec2(80, 80), "viewport resize keeps texture RID and refreshes dimensions");
+    server.Instance3DFree(first);
+    server.Instance3DFree(second);
+    server.ViewportFree(viewport);
+    server.CameraFree(camera);
+    server.ScenarioFree(scenario);
+    Check(server.GetTextureData(outputRID) == nullptr, "viewport destruction releases its output texture");
+    std::printf("PIPELINE_POSTPROCESS: PASS GPU blend, depth, cull, wireframe, custom inputs and resize\n");
+}
+
 int main(int argc, char** argv)
 {
 	try
@@ -437,17 +800,20 @@ int main(int argc, char** argv)
 		}
 		Check(!ResourceLoader::Load("res://Bad.mshader").IsValid(), "HLSL compilation failure returns no resource");
 		VerifyParsing();
+		VerifyRenderData(app);
+		VerifyPipelineAndPostProcess(app);
+		VerifyCanvasTextureRIDs(app);
 		Populate(app);
 		for (int frame = 0; frame < 4; ++frame)
 		{
 			app.RunFrame();
 		}
 		VerifyImage(app, config.projectPath.parent_path());
-		snapshotMaterial->m_target = parameterMaterials[0];
+		updatingMaterial->m_target = parameterMaterials[0];
 		app.RunFrame();
 		Check(parameterMaterials[0]->GetShaderParameter("rgb").As<Vector3>() == Vector3(0.f, 0.f, 1.f),
 			"later request collection updates the earlier material");
-		VerifyImage(app, config.projectPath.parent_path());
+		VerifyImage(app, config.projectPath.parent_path(), true);
 		for (int frame = 0; frame < 3; ++frame)
 		{
 			app.RunFrame();
@@ -463,7 +829,7 @@ int main(int argc, char** argv)
 				app.RunFrame();
 			}
 		}
-		snapshotMaterial = nullptr;
+		updatingMaterial = nullptr;
 		parameterMaterials.clear();
 		app.Shutdown();
 		return 0;

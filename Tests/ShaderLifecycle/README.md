@@ -1,5 +1,32 @@
 # Ming Shader 生命周期
 
+## 固定表面采样器 / Fixed surface samplers
+
+表面 shader 提供 `PointClampSampler`、`BilinearClampSampler`、`PointWrapSampler`、`BilinearWrapSampler`，分别保留 `s12`、`s13`、`s14`、`s15`。纹理槽位与 sampler 槽位独立。Bilinear 沿用现有过滤状态，包含线性 mip 过滤。`DiffuseSampler` 继续遵循材质或 CanvasItem 最终生效的采样设置，修改设置不重新编译 shader。
+
+Surface shaders reserve sampler slots s12–s15 for the four fixed samplers listed above. Texture slots are independent. Bilinear retains the existing filter state, including linear mip filtering. DiffuseSampler follows the effective material or CanvasItem sampling settings without recompilation.
+
+```hlsl
+shader_type spatial;
+
+void fragment(inout FragmentContext f)
+{
+    f.color = DiffuseTexture.Sample(BilinearWrapSampler, f.uv * 4.0);
+}
+```
+
+## 生成式标准材质 / Generated standard material
+
+StandardMaterial3D 首次准备时生成现有等价表面源码，通过 RenderServer 请求编译，并持有自己的 ShaderResource。后续准备复用结果；tint、纹理和 sampler 更新不触发编译。不增加功能变体或新的法线／SGE 计算。首次编译失败按实例报告一次并使用现有绘制回退。StandardMaterial2D 保持原有流程。
+
+Each StandardMaterial3D generates equivalent surface source on first preparation, requests compilation through RenderServer, and owns its ShaderResource. Later preparation reuses it; tint, texture and sampler updates do not recompile. No feature variants or new normal/SGE calculations are added. Initial compilation failure is reported once per instance and uses the existing rendering fallback. StandardMaterial2D keeps its current flow.
+
+## Canvas 纹理生命周期 / Canvas texture ownership
+
+CanvasItem 绘制接口继续接受 TextureResource 引用，由节点或资源保留纹理。RenderServer 的纹理矩形接口与 CommandRect 只保存纹理 RID，命令不会保活临时纹理。绘制时从 RID 查询最新 GPU 尺寸；原位刷新继续生效，已释放或过期 RID 安全跳过。Viewport 矩形仍保存 viewport RID，并在绘制时解析输出纹理。
+
+CanvasItem drawing methods still accept TextureResource references; nodes or resources must retain them while retained commands need them. RenderServer texture rectangle methods and CommandRect store only texture RIDs and do not keep temporary textures alive. Rendering resolves current GPU dimensions by RID; in-place refreshes remain visible and stale RIDs are skipped. Viewport rectangles retain a viewport RID and resolve its output texture during rendering.
+
 资源加载使用 `.mshader`，首个声明必须为 `shader_type spatial;`。两个普通 HLSL 回调均可省略，引擎会补空函数。引擎自动提供 Context、常量和 GPU 入口，不需要用户调用默认初始化函数。
 
 ```hlsl
@@ -96,7 +123,7 @@ material->SetShaderParameter("rgb", Vector3(1.0f, 0.0f, 0.0f));
 meshInstance->SetMaterialOverride(material);
 ```
 
-Types strictly match `int`, `float` and `Vector2/3/4`. Unknown names or mismatched types return false and preserve the previous value. RenderServer packs numeric values into each RenderRequest when it is collected. Renderer uploads that snapshot to a reusable constant buffer at b6 before each draw and unbinds b6 for requests without material constants. Material changes take effect in newly collected requests. Materials sharing a Shader retain independent values. Shader replacement or resource reload preserves matching names and types. New parameters and type changes use the new declaration defaults; removed parameters are discarded.
+Types strictly match `int`, `float` and `Vector2/3/4`. Unknown names or mismatched types return false and preserve the previous value. RenderRequest stores a Material RID. RenderServer packs the latest numeric values into MaterialData when the draw resolves that RID. Renderer uploads its byte vector to a reusable constant buffer at b6 before each draw and unbinds b6 for materials without constants. Updating a shared material before drawing affects all requests that use it. Materials sharing a Shader retain independent values. Shader replacement or resource reload preserves matching names and types. New parameters and type changes use the new declaration defaults; removed parameters are discarded.
 
 The parser checks top-level declarations, callback signatures and delimiter boundaries without an AST. Ordinary HLSL and preprocessor directives pass through. MShader declarations and callbacks must appear directly in the main file, independently of macros, conditional compilation and include files. No canvas_item, texture uniform declarations, arrays or matrices are provided. Shader parameters support Inspector editing and material resource persistence.
 
@@ -133,9 +160,9 @@ Selecting a ShaderMaterial exposes custom uniforms in declaration and group orde
 
 The interactive preview regenerates an isolated sample in `Temporary/ShaderParameterPreview`. Edit ranges, floating-point colors, enums and ordinary numbers, undo/redo, restore defaults, or save; close the window to exit. Hint screenshots are stored in `Temporary/ShaderParameterEvidence`.
 
-MaterialResource stores user parameters and render states without owning a GPU constant buffer. RenderRequest contains resolved draw data and owns its material parameter bytes; it has no MaterialResource reference. Canvas draw-command textures are resolved through ApplyMaterialToRequest without changing the shared material.
+MaterialResource stores user parameters without owning a GPU constant buffer. ShaderResource and TextureResource keep stable RIDs for ShaderData and TextureData owned by RenderServer. MaterialData stores a Shader RID, texture RID binding vector and parameter byte vector. RenderRequest keeps a Material RID and optional command texture overrides; it has no owning GPU reference. Resource destruction invalidates the registration rather than retaining earlier draw snapshots.
 
-The engine preview also checks alternating 16-byte and 64-byte material layouts, b6 unbinding in both stages, parameter snapshots when a later request changes an earlier material, and distinct Canvas textures sharing one material. SmallUniforms.mshader keeps the vertex-deformation preview while exercising the smaller layout.
+The engine preview also checks alternating 16-byte and 64-byte material layouts, b6 unbinding in both stages, latest parameter values when a later request changes an earlier material, and distinct Canvas textures sharing one material. SmallUniforms.mshader keeps the vertex-deformation preview while exercising the smaller layout.
 
 
 ## Uniform hints / 参数提示
@@ -184,3 +211,29 @@ Focused verification and a directly openable editor preview:
 The preview project is generated under `Temporary/ShaderParameterPreview/`; screenshots are stored in `Temporary/ShaderParameterEvidence/`. Use `-PreviewShaderParameters -BuildOnly` to prepare `Run/ShaderParameterPreview.exe`, which can then be opened directly. Shader/GPU checks use `Tests/RunShaderLifecycleVerification.ps1 -SkipBuild`.
 
 使用 `-PreviewShaderParameters -BuildOnly` 可生成能直接双击打开的 `Run/ShaderParameterPreview.exe`。测试项目和本地设置均写入 Temporary，截图单独保存，避免作为项目资源导入。
+
+## Render modes / 渲染模式
+
+```glsl
+shader_type spatial;
+render_mode blend_alpha, depth_read_only_less_equal, cull_disabled;
+```
+
+Optional `render_mode` appears once after `shader_type` and before HLSL definitions. It may be interleaved with uniform declarations. Unknown, duplicate or conflicting modes are errors with the original file, line and column. The declaration is erased before HLSL compilation while preserving line positions.
+
+| Dimension | Keywords | Default |
+| --- | --- | --- |
+| Blend | `blend_opaque`, `blend_alpha`, `blend_additive` | `blend_opaque` |
+| Depth | `depth_disabled`, `depth_read_only_always`, `depth_read_only_less_equal`, `depth_read_write_less_equal` | `depth_read_write_less_equal` |
+| Cull | `cull_back`, `cull_disabled` | `cull_back` |
+| Fill | `solid`, `wireframe` | `solid` |
+
+Render modes belong to ShaderData and apply whenever the backend binds that shader, including postprocessing. StandardMaterial2D uses Alpha / Read Only Always / Solid Cull None; StandardMaterial3D uses Opaque / Read Write Less Equal / Solid Cull Back. Materials no longer expose blend, depth or rasterizer overrides. Existing serialized material state properties must be removed and custom behavior moved into a shader declaration. Sampler settings and CanvasItem filter/repeat remain unchanged.
+
+`render_mode` 可省略，最多声明一次，位于 `shader_type` 之后、HLSL 定义之前，可与 uniform 声明交错。未知、重复或冲突设置报告原文件行列；解析后擦除声明并保留行号。三个渲染状态由 ShaderData 统一提供，材质不再覆盖。旧资源中的材质状态属性需移除，特殊行为改由 Shader 声明。标准 2D 固定使用透明混合、不写深度及不剔除背面；标准 3D 固定使用不透明、深度读写及背面剔除。采样和 CanvasItem filter/repeat 接口保持原样。
+
+Shared materials resolve the latest data at draw time: submitting red A, changing that material to blue, then submitting B makes both blue when drawn together. Use separate materials for independent values. Shader/texture reload updates the payload behind the stable RID; failed compilation keeps the previous resource usable. Runtime render targets use TextureData without an extra TextureResource.
+
+共享材质在绘制时读取最新值：先以红色提交 A，再将同一材质改蓝并提交 B，统一绘制时两个都蓝。独立参数使用不同材质。Shader 和纹理重载保留 RID 并更新 GPU 数据；失败不替换旧资源。Viewport 和后处理临时纹理只注册 TextureData，不创建额外 TextureResource。
+
+The shader lifecycle harness verifies GPU blending, depth tests/writes, culling, wireframe, custom postprocess inputs/outputs, ping/pong, stale RIDs and viewport resize. Invalid-input fixtures intentionally emit diagnostics.

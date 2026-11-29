@@ -14,6 +14,7 @@
 #include "MingEngine/Scene/GUI/ProgressBar.hpp"
 #include "MingEngine/Scene/GUI/TabContainer.hpp"
 #include "MingEngine/Scene/GUI/ScrollContainer.hpp"
+#include "MingEngine/Scene/GUI/SplitContainer.hpp"
 #include "MingEngine/Scene/GUI/VBoxContainer.hpp"
 #include "MingEngine/Editor/EditorThemeManager.hpp"
 #include "MingEngine/Editor/UI/Popup/EditorPopupUtils.hpp"
@@ -21,7 +22,7 @@
 #include "MingEngine/Scene/Core/Viewport.hpp"
 #include "ThirdParty/GLFW/glfw3.h"
 
-#include "MingEngine/Engine/Render/GPUTexture.hpp"
+#include "MingEngine/Engine/Render/SpriteSheet.hpp"
 #include <fstream>
 #include <cstdio>
 #include <limits>
@@ -372,6 +373,95 @@ void PopulatePreview(Engine& engine, float scale)
 }
 }
 
+void VerifySplitInput(Engine& engine)
+{
+	auto* viewport = static_cast<Viewport*>(engine.m_sceneSystem->GetSceneTree()->GetRoot());
+	for (float scale : { 1.f, 1.25f })
+	{
+		for (bool vertical : { false, true })
+		{
+			auto* split = MemNew<SplitContainer>();
+			viewport->AddNode(split);
+			ThemeDatabase::SetThemeContext(split,
+				{ EditorThemeManager::CreateScaledTheme(EditorThemeManager::CreateTheme(), scale) });
+			split->SetVertical(vertical);
+			split->SetPosition(Vector2(40.f, 40.f));
+			split->UpdateSize(Vector2(300.f, 300.f));
+			auto* first = MemNew<Control>();
+			auto* second = MemNew<Control>();
+			split->AddNode(first);
+			split->AddNode(second);
+			split->Notification(Container::Notification_UpdateLayout);
+			AABB2 const divider = split->GetDividerRect();
+			AABB2 const grabber = split->GetGrabberRect();
+			Check(Near(vertical ? divider.GetHeight() : divider.GetWidth(), 4.f * scale), "split visual gap scales");
+			Check(Near(vertical ? grabber.GetHeight() : grabber.GetWidth(), 8.f * scale), "split hit band scales independently");
+			Vector2 local = vertical ? Vector2(100.f, divider.m_mins.y - scale)
+				: Vector2(divider.m_mins.x - scale, 100.f);
+			Check(split->GetCursorShape(local) == (vertical ? CursorShape::ResizeVertical : CursorShape::ResizeHorizontal),
+				"resize cursor covers invisible hit band");
+			InputEvent event;
+			event.m_type = InputEventType::WindowFocus;
+			event.m_focused = true;
+			viewport->ProcessInputEvent(event);
+			event.m_type = InputEventType::MouseMotion;
+			event.m_position = split->GetGlobalPosition() + local;
+			viewport->ProcessInputEvent(event);
+			event.m_type = InputEventType::MouseButton;
+			event.m_mouseButton = GLFW_MOUSE_BUTTON_LEFT;
+			event.m_pressed = true;
+			viewport->ProcessInputEvent(event);
+			event.m_type = InputEventType::MouseMotion;
+			event.m_position += vertical ? Vector2(0.f, 30.f) : Vector2(30.f, 0.f);
+			viewport->ProcessInputEvent(event);
+			Check(split->GetSplitRatio() > 0.55f, "viewport routes hit band to split ahead of child panel");
+			event.m_type = InputEventType::MouseButton;
+			event.m_pressed = false;
+			viewport->ProcessInputEvent(event);
+			float const released = split->GetSplitRatio();
+			event.m_type = InputEventType::MouseMotion;
+			event.m_position += Vector2(20.f, 20.f);
+			viewport->ProcessInputEvent(event);
+			Check(Near(split->GetSplitRatio(), released), "split stops dragging after release");
+			split->Notification(Container::Notification_UpdateLayout);
+			auto* nested = MemNew<SplitContainer>();
+			first->AddNode(nested);
+			nested->SetVertical(!vertical);
+			nested->UpdateSize(first->GetSize());
+			nested->AddNode(MemNew<Control>());
+			nested->AddNode(MemNew<Control>());
+			nested->Notification(Container::Notification_UpdateLayout);
+			AABB2 const nestedDivider = nested->GetDividerRect();
+			AABB2 const outerDivider = split->GetDividerRect();
+			Vector2 overlap = vertical ? Vector2(nestedDivider.m_mins.x + 1.f, outerDivider.m_mins.y - scale)
+				: Vector2(outerDivider.m_mins.x - scale, nestedDivider.m_mins.y + 1.f);
+			event.m_position = split->GetGlobalPosition() + overlap;
+			event.m_type = InputEventType::MouseMotion;
+			viewport->ProcessInputEvent(event);
+			event.m_type = InputEventType::MouseButton;
+			event.m_pressed = true;
+			viewport->ProcessInputEvent(event);
+			event.m_type = InputEventType::MouseMotion;
+			event.m_position += vertical ? Vector2(20.f, 0.f) : Vector2(0.f, 20.f);
+			viewport->ProcessInputEvent(event);
+			Check(nested->GetSplitRatio() > 0.55f && Near(split->GetSplitRatio(), released),
+				"innermost split wins overlapping drag bands");
+			InputEvent lostFocus;
+			lostFocus.m_type = InputEventType::WindowFocus;
+			lostFocus.m_focused = false;
+			viewport->ProcessInputEvent(lostFocus);
+			float const cancelled = nested->GetSplitRatio();
+			event.m_position += Vector2(20.f, 20.f);
+			viewport->ProcessInputEvent(event);
+			Check(Near(nested->GetSplitRatio(), cancelled), "focus loss cancels split drag");
+			second->SetVisible(false);
+			Check(split->GetGrabberRect().GetWidth() == 0.f, "single visible pane has no drag band");
+			split->SetVisible(false);
+			split->QueueFree();
+		}
+	}
+}
+
 void VerifyUIFlow(Engine& engine, float layoutScale)
 {
 	auto*      viewport = static_cast<Viewport*>(engine.m_sceneSystem->GetSceneTree()->GetRoot());
@@ -429,7 +519,7 @@ void VerifyUIFlow(Engine& engine, float layoutScale)
 void CaptureRenderedFrame(Engine& engine, std::string const& path, float layoutScale = 1.f)
 {
 	auto* viewport = static_cast<Viewport*>(engine.m_sceneSystem->GetSceneTree()->GetRoot());
-	auto* texture  = engine.m_renderServer->ViewportGetTexture(viewport->GetViewportRID());
+	auto* texture  = engine.m_renderServer->GetTextureData(engine.m_renderServer->ViewportGetTexture(viewport->GetViewportRID()));
 	Check(texture != nullptr, "rendered viewport texture exists");
 	ID3D11Resource* resource = nullptr;
 	texture->GetShaderResourceView()->GetResource(&resource);
@@ -817,6 +907,7 @@ int main(int argc, char** argv)
 			if (!preview)
 			{
 				VerifyUIFlow(engine, std::max(1.f, scale / 1.25f));
+				VerifySplitInput(engine);
 			}
 			if (capture)
 			{

@@ -1,11 +1,13 @@
 #include "MingEngine/Engine/Render/BitmapFont.hpp"
+#include "MingEngine/Engine/Render/RenderBackend.hpp"
+#include "MingEngine/Engine/Render/RenderContext.hpp"
 
 #include "MingEngine/Core/Math/AABB2.hpp"
 #include "MingEngine/Core/Math/MathUtils.hpp"
 #include "MingEngine/Core/Math/Vector2.hpp"
 #include "MingEngine/Core/Render/Vertex.hpp"
 #include "MingEngine/Core/Render/VertexUtils.hpp"
-#include "MingEngine/Engine/Render/GPUTexture.hpp"
+#include "MingEngine/Engine/Render/SpriteSheet.hpp"
 
 #include <string>
 #include <vector>
@@ -15,17 +17,17 @@ using namespace Math;
 int const kFontSpriteSheetCols = 16;
 int const kFontSpriteSheetRows = 16;
 
-BitmapFont::BitmapFont(char const* fontFilePathNameWithNoExtension, GPUTexture& fontTexture)
+BitmapFont::BitmapFont(char const* fontFilePathNameWithNoExtension, RID fontTexture)
 	: m_fontFilePathNameWithNoExtension(fontFilePathNameWithNoExtension),
-	  m_fontGlyphsSpriteSheet(&fontTexture, IntVec2(kFontSpriteSheetCols, kFontSpriteSheetRows))
+	  m_fontGlyphsSpriteSheet(fontTexture, IntVec2(kFontSpriteSheetCols, kFontSpriteSheetRows))
 {
-	IntVec2 texDims     = fontTexture.GetDimensions();
+	IntVec2 texDims     = ResolveTexture(fontTexture)->GetDimensions();
 	float   texAspect   = (texDims.y == 0) ? 1.f : (float)texDims.x / (float)texDims.y;
 	float   gridAspect  = (float)kFontSpriteSheetCols / (float)kFontSpriteSheetRows;
 	m_fontDefaultAspect = texAspect / gridAspect;
 }
 
-GPUTexture* BitmapFont::GetTexture()
+RID BitmapFont::GetTexture()
 {
 	return m_fontGlyphsSpriteSheet.GetTexture();
 }

@@ -118,6 +118,20 @@ void CanvasItem::SetMaterial(Ref<MaterialResource> const& material)
 	g_engine->m_renderServer->CanvasItemSetMaterial(m_canvasItemRID, material);
 }
 
+void CanvasItem::SetTextureFilter(TextureFilter value)
+{
+	ERR_FAIL_COND_MSG(value != TextureFilter::Inherit && value != TextureFilter::Nearest && value != TextureFilter::Linear, "Invalid TextureFilter.");
+	m_textureFilter = value;
+	g_engine->m_renderServer->CanvasItemSetTextureFilter(m_canvasItemRID, value);
+}
+
+void CanvasItem::SetTextureRepeat(TextureRepeat value)
+{
+	ERR_FAIL_COND_MSG(value != TextureRepeat::Inherit && value != TextureRepeat::Disabled && value != TextureRepeat::Enabled, "Invalid TextureRepeat.");
+	m_textureRepeat = value;
+	g_engine->m_renderServer->CanvasItemSetTextureRepeat(m_canvasItemRID, value);
+}
+
 void CanvasItem::SyncPosition()
 {
 	g_engine->m_renderServer->CanvasItemSetPosition(m_canvasItemRID, GetLocalPosition());
@@ -222,7 +236,7 @@ void CanvasItem::DrawTextureRect(
 		return;
 	}
 
-	g_engine->m_renderServer->CanvasItemAddTextureRect(m_canvasItemRID, texture, rect, isTiling, color);
+	g_engine->m_renderServer->CanvasItemAddTextureRect(m_canvasItemRID, texture->GetTextureRID(), rect, isTiling, color);
 }
 
 void CanvasItem::DrawTextureRectRegion(
@@ -233,7 +247,7 @@ void CanvasItem::DrawTextureRectRegion(
 		return;
 	}
 
-	g_engine->m_renderServer->CanvasItemAddTextureRectRegion(m_canvasItemRID, texture, rect, sourceRect, color);
+	g_engine->m_renderServer->CanvasItemAddTextureRectRegion(m_canvasItemRID, texture->GetTextureRID(), rect, sourceRect, color);
 }
 
 void CanvasItem::BindMethods()
@@ -250,6 +264,13 @@ void CanvasItem::BindMethods()
 
 	ClassDatabase::BindMethod("SetMaterial", &CanvasItem::SetMaterial, { "material" });
 	ClassDatabase::BindMethod("GetMaterial", &CanvasItem::GetMaterial, {});
+	ClassDatabase::BindMethod("SetTextureFilter", &CanvasItem::SetTextureFilter, { "value" });
+	ClassDatabase::BindMethod("GetTextureFilter", &CanvasItem::GetTextureFilter, {});
+	ClassDatabase::BindMethod("SetTextureRepeat", &CanvasItem::SetTextureRepeat, { "value" });
+	ClassDatabase::BindMethod("GetTextureRepeat", &CanvasItem::GetTextureRepeat, {});
+	ADD_GROUP("Sampling", "texture_");
+	ADD_PROPERTY(PropertyInfo(Variant::Type::Int, "texture_filter", PropertyInfo::Hint::Enum, "Inherit:0,Nearest:1,Linear:2", PropertyInfo::UsageFlags::Default), "SetTextureFilter", "GetTextureFilter");
+	ADD_PROPERTY(PropertyInfo(Variant::Type::Int, "texture_repeat", PropertyInfo::Hint::Enum, "Inherit:0,Disabled:1,Enabled:2", PropertyInfo::UsageFlags::Default), "SetTextureRepeat", "GetTextureRepeat");
 	ADD_GROUP("Material");
 	ADD_PROPERTY(PropertyInfo(Variant::Type::ObjectPtr, "material", PropertyInfo::Hint::ResourceType,
 		"StandardMaterial2D", PropertyInfo::UsageFlags::Default), "SetMaterial", "GetMaterial");

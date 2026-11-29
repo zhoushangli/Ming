@@ -165,7 +165,7 @@
         </member>
         <member name="T:Ming.CanvasItem">
             <summary>Base class for nodes drawn on a 2D canvas.</summary>
-            <remarks>Controls inherit this class. An item can be hidden by its own visibility setting or by a parent item.</remarks>
+            <remarks>Controls inherit this class. Visibility follows the parent hierarchy. Texture filter and repeat inherit explicit parent CanvasItem settings independently; unresolved settings use this item&apos;s material. Sampling overrides apply only to command images.</remarks>
         </member>
         <member name="M:Ming.CanvasItem.SetVisible(System.Boolean,System.Boolean)">
             <summary>Sets the visibility of this item. Hiding it also cancels interface interaction with it. Does nothing if the visibility value has not changed.</summary>
@@ -182,6 +182,18 @@
         </member>
         <member name="M:Ming.CanvasItem.GetMaterial">
             <summary>Returns the assigned material reference, which is empty when using the engine default.</summary>
+        </member>
+        <member name="M:Ming.CanvasItem.SetTextureFilter(Ming.TextureFilter)">
+            <summary>Sets command-image filtering: 0 inherits, 1 uses nearest, and 2 uses linear filtering. An unresolved inheritance chain uses this item&apos;s material.</summary>
+        </member>
+        <member name="M:Ming.CanvasItem.GetTextureFilter">
+            <summary>Returns the configured filter, including 0 for inheritance.</summary>
+        </member>
+        <member name="M:Ming.CanvasItem.SetTextureRepeat(Ming.TextureRepeat)">
+            <summary>Sets command-image repetition: 0 inherits, 1 clamps, and 2 repeats. Other material textures retain their sampling settings.</summary>
+        </member>
+        <member name="M:Ming.CanvasItem.GetTextureRepeat">
+            <summary>Returns the configured repeat mode, including 0 for inheritance.</summary>
         </member>
         <member name="T:Ming.CapsuleCollider3D">
             <summary>A 3D collision shape defined by a line segment and a radius.</summary>

@@ -1,40 +1,8 @@
-#include "MingEngine/Engine/Render/GPUTexture.hpp"
+#include "MingEngine/Engine/Render/SpriteSheet.hpp"
 
 #include "MingEngine/Core/ErrorWarningAssert.hpp"
-#include "MingEngine/Core/Math/AABB2.hpp"
-
-#include <d3d11.h>
-
-GPUTexture::GPUTexture()
-{
-}
-
-GPUTexture::~GPUTexture()
-{
-	if (m_renderTargetView)
-	{
-		m_renderTargetView->Release();
-		m_renderTargetView = nullptr;
-	}
-
-	if (m_shaderResourceView)
-	{
-		m_shaderResourceView->Release();
-		m_shaderResourceView = nullptr;
-	}
-
-	if (m_depthStencilView)
-	{
-		m_depthStencilView->Release();
-		m_depthStencilView = nullptr;
-	}
-
-	if (m_texture)
-	{
-		m_texture->Release();
-		m_texture = nullptr;
-	}
-}
+#include "MingEngine/Engine/Render/RenderBackend.hpp"
+#include "MingEngine/Engine/Render/RenderContext.hpp"
 
 // SpriteDefinition
 SpriteDefinition::SpriteDefinition(
@@ -59,7 +27,7 @@ SpriteSheet const& SpriteDefinition::GetSpriteSheet() const
 	return m_spriteSheet;
 }
 
-GPUTexture* SpriteDefinition::GetTexture() const
+RID SpriteDefinition::GetTexture() const
 {
 	return m_spriteSheet.GetTexture();
 }
@@ -73,10 +41,10 @@ float SpriteDefinition::GetAspect() const
 }
 
 // SpriteSheet
-SpriteSheet::SpriteSheet(GPUTexture* colorTexture, IntVec2 const& dimension)
+SpriteSheet::SpriteSheet(RID colorTexture, IntVec2 const& dimension)
 	: m_dimension(dimension), m_colorTexture(colorTexture)
 {
-	GUARANTEE_OR_DIE(m_colorTexture != nullptr, "SpriteSheet requires a color texture");
+	GUARANTEE_OR_DIE(ResolveTexture(m_colorTexture) != nullptr, "SpriteSheet requires a color texture");
 
 	int numSprites = dimension.x * dimension.y;
 	m_spriteDefs.reserve(numSprites);
@@ -84,8 +52,8 @@ SpriteSheet::SpriteSheet(GPUTexture* colorTexture, IntVec2 const& dimension)
 	float cellWidth  = 1.0f / static_cast<float>(dimension.x);
 	float cellHeight = 1.0f / static_cast<float>(dimension.y);
 
-	float   texelWidth  = 1.0f / static_cast<float>(m_colorTexture->GetDimensions().x);
-	float   texelHeight = 1.0f / static_cast<float>(m_colorTexture->GetDimensions().y);
+	float   texelWidth  = 1.0f / static_cast<float>(ResolveTexture(m_colorTexture)->GetDimensions().x);
+	float   texelHeight = 1.0f / static_cast<float>(ResolveTexture(m_colorTexture)->GetDimensions().y);
 	Vector2 texelOffset(texelWidth / 128.f, texelHeight / 128.f);
 
 	for (int y = dimension.y - 1; y >= 0; --y)
@@ -102,7 +70,7 @@ SpriteSheet::SpriteSheet(GPUTexture* colorTexture, IntVec2 const& dimension)
 	}
 }
 
-GPUTexture* SpriteSheet::GetTexture() const
+RID SpriteSheet::GetTexture() const
 {
 	return m_colorTexture;
 }
@@ -132,3 +100,4 @@ AABB2 SpriteSheet::GetSpriteUVs(IntVec2& spriteCoords) const
 	int spriteIndex = spriteCoords.y * m_dimension.x + spriteCoords.x;
 	return m_spriteDefs[spriteIndex].GetUVs();
 }
+

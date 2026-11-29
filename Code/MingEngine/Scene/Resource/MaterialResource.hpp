@@ -19,12 +19,13 @@ class MaterialResource : public Resource
 	friend class EditorUI;
 
 public:
-	~MaterialResource() override = default;
+	~MaterialResource() override;
 
 	MaterialResource(MaterialResource const&)            = delete;
 	MaterialResource& operator=(MaterialResource const&) = delete;
 
 	bool MoveFrom(Resource&& other) override;
+	RID GetMaterialRID() const { return m_materialRID; }
 
 protected:
 	MaterialResource() = default;
@@ -38,9 +39,6 @@ protected:
 	bool                HasParameterOverride(String const& name);
 	bool                ClearParameterOverride(String const& name);
 
-	void SetBlendMode(BlendMode value);
-	void SetDepthMode(DepthMode value);
-	void SetRasterizerMode(RasterizerMode value);
 	void SetSamplerMode(SamplerMode value);
 
 private:
@@ -49,12 +47,12 @@ private:
 
 protected:
 	Ref<ShaderResource> m_shaderResource;
-	BlendMode           m_blendMode      = BlendMode::OPAQUE;
-	DepthMode           m_depthMode      = DepthMode::READ_WRITE_LESS_EQUAL;
-	RasterizerMode      m_rasterizerMode = RasterizerMode::SOLID_CULL_BACK;
 	SamplerMode         m_samplerMode    = SamplerMode::POINT_CLAMP;
 
 private:
+	RID      m_materialRID    = RID::Invalid;
+	uint64_t m_renderRevision = 1;
+
 	Ref<ShaderResource>                     m_parameterShader;
 	uint64_t                                m_shaderRevision = 0;
 	std::unordered_map<std::string, Variant> m_parameters;

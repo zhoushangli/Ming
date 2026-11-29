@@ -199,6 +199,8 @@
     <ClCompile Include="Editor\UI\Panels\FileSystemPanel.cpp" />
     <ClCompile Include="Editor\UI\Panels\ImportPanel.cpp" />
     <ClCompile Include="Editor\UI\Inspector\InspectorPanel.cpp" />
+    <ClCompile Include="Editor\UI\Inspector\EditorInspector.cpp" />
+    <ClCompile Include="Editor\UI\Inspector\InspectorPropertyResource.cpp" />
     <ClCompile Include="Editor\UI\Inspector\InspectorProperty.cpp" />
     <ClCompile Include="Editor\UI\Panels\OutputPanel.cpp" />
     <ClCompile Include="Editor\UI\Panels\ScenePanel.cpp" />
@@ -255,9 +257,9 @@
     <ClCompile Include="Engine\Render\PostProcessChain.cpp" />
     <ClCompile Include="Engine\Render\Projection.cpp" />
     <ClCompile Include="Engine\Render\Renderer.cpp" />
-    <ClCompile Include="Engine\Render\Shader.cpp" />
+    <ClCompile Include="Engine\Render\RenderContext.cpp" />
     <ClCompile Include="Engine\Render\SpriteAnimDefinition.cpp" />
-    <ClCompile Include="Engine\Render\GPUTexture.cpp" />
+    <ClCompile Include="Engine\Render\SpriteSheet.cpp" />
     <ClCompile Include="Engine\Render\VertexBuffer.cpp" />
     <ClCompile Include="Editor\Gizmos\EditorGizmos.cpp" />
     <ClCompile Include="Editor\Gizmos\GizmosShapes.cpp" />
@@ -402,6 +404,7 @@
     <ClInclude Include="Editor\UI\Panels\FileSystemPanel.hpp" />
     <ClInclude Include="Editor\UI\Panels\ImportPanel.hpp" />
     <ClInclude Include="Editor\UI\Inspector\InspectorPanel.hpp" />
+    <ClInclude Include="Editor\UI\Inspector\EditorInspector.hpp" />
     <ClInclude Include="Editor\UI\Inspector\InspectorProperty.hpp" />
     <ClInclude Include="Editor\UI\Inspector\InspectorPropertyBool.hpp" />
     <ClInclude Include="Editor\UI\Inspector\InspectorPropertyColor.hpp" />
@@ -469,10 +472,9 @@
     <ClInclude Include="Engine\Render\Projection.hpp" />
     <ClInclude Include="Engine\Render\RenderContext.hpp" />
     <ClInclude Include="Engine\Render\Renderer.hpp" />
-    <ClInclude Include="Engine\Render\Shader.hpp" />
     <ClInclude Include="Engine\Render\SpriteAnimDefinition.hpp" />
     <ClInclude Include="Engine\Render\TextureBindingSlots.hpp" />
-    <ClInclude Include="Engine\Render\GPUTexture.hpp" />
+    <ClInclude Include="Engine\Render\SpriteSheet.hpp" />
     <ClInclude Include="Engine\Render\VertexBuffer.hpp" />
     <ClInclude Include="Editor\Gizmos\EditorGizmos.hpp" />
     <ClInclude Include="Editor\Gizmos\GizmosShapes.hpp" />

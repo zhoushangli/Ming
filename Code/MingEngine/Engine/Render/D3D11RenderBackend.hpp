@@ -8,14 +8,14 @@
 #include "MingEngine/Engine/Render/PostProcessChain.hpp"
 #include "MingEngine/Engine/Render/RenderBackend.hpp"
 #include "MingEngine/Engine/Render/RenderTypes.hpp"
-#include "MingEngine/Engine/Render/Shader.hpp"
+#include "MingEngine/Engine/Render/RenderContext.hpp"
 #include "MingEngine/Engine/Render/TextureBindingSlots.hpp"
 
 #include <string>
 #include <vector>
 
 class Projection;
-class GPUTexture;
+struct TextureData;
 
 class VertexBuffer;
 class IndexBuffer;
@@ -78,22 +78,22 @@ public:
 	void DrawIndexedVertexBuffer(VertexBuffer* vertexBuffer, IndexBuffer* indexBuffer);
 
 	// High-level bind helpers used by gameplay/render features
-	void BindTexture(GPUTexture* textureOrNull);
-	void BindTexture(GPUTexture* textureOrNull, unsigned int slot);
+	void BindTexture(TextureData* textureOrNull);
+	void BindTexture(TextureData* textureOrNull, unsigned int slot);
 	void BindSampler(SamplerMode samplerMode, unsigned int slot = 0);
-	void BindShader(Shader* shader);
+	void BindShader(ShaderData* shader);
 
 	void            BindConstantBuffer(ConstantBuffer* constantBuffer, int slot);
 	ConstantBuffer* GetBuiltinConstantBuffer(BuiltinConstantBufferType id);
 
 	// GPU resource creation
-	Shader* CreateShader(
+	ShaderData* CreateShader(
 		std::string const& shaderName, std::string const& shaderSource, std::string const& shaderSourcePath);
 
-	GPUTexture* CreateGPUTexture(char const* name, IntVec2 dimensions, int bytesPerTexel, uint8_t const* texelData);
-	GPUTexture* CreateRenderTargetTexture(char const* name, IntVec2 dimensions);
-	GPUTexture* CreateDepthStencilTexture(char const* name, IntVec2 dimensions);
-	void        DestroyTexture(GPUTexture* texture);
+	TextureData* CreateGPUTexture(char const* name, IntVec2 dimensions, int bytesPerTexel, uint8_t const* texelData);
+	TextureData* CreateRenderTargetTexture(char const* name, IntVec2 dimensions);
+	TextureData* CreateDepthStencilTexture(char const* name, IntVec2 dimensions);
+	void        DestroyTexture(TextureData* texture);
 
 	VertexBuffer*   CreateVertexBuffer(const unsigned int size, unsigned int stride) override;
 	VertexBuffer*   CreateVertexBuffer(void const* data, const unsigned int size, unsigned int stride) override;
@@ -114,12 +114,12 @@ public:
 	ID3D11DeviceContext* GetD3DDeviceContext() const;
 	void                 SetViewport(IntVec2 dimensions, IntVec2 topLeft = IntVec2::Zero);
 	void                 ResizeBackBuffer(IntVec2 newDimensions);
-	void                 ClearRenderTarget(GPUTexture* renderTarget, Color const& clearColor);
-	void                 ClearDepthStencil(GPUTexture* depthTexture);
-	void                 BindRenderTargets(GPUTexture* colorTarget, GPUTexture* depthTarget, GPUTexture* normalTarget);
-	void                 BindRenderTarget(GPUTexture* colorTarget, GPUTexture* depthTarget = nullptr);
-	void                 BindPostProcessInputs(GPUTexture* colorInput, GPUTexture* depthInput, GPUTexture* normalInput);
-	void                 DrawFullscreenTriangle(Shader* shader, wchar_t const* eventName);
+	void                 ClearRenderTarget(TextureData* renderTarget, Color const& clearColor);
+	void                 ClearDepthStencil(TextureData* depthTexture);
+	void                 BindRenderTargets(TextureData* colorTarget, TextureData* depthTarget, TextureData* normalTarget);
+	void                 BindRenderTarget(TextureData* colorTarget, TextureData* depthTarget = nullptr);
+	void                 BindPostProcessInputs(TextureData* colorInput, TextureData* depthInput, TextureData* normalInput);
+	void                 DrawFullscreenTriangle(ShaderData* shader, wchar_t const* eventName);
 	void                 UnbindAllShaderResourceViews();
 	void                 BindBackBuffer();
 
@@ -142,9 +142,9 @@ public:
 
 private:
 	// Texture cache internals
-	GPUTexture* CreateTextureFromFile(char const* fileDataPath);
+	TextureData* CreateTextureFromFile(char const* fileDataPath);
 
-	// Shader creation internals
+	// ShaderData creation internals
 	bool CompileShaderToByteCode(
 		std::vector<unsigned char>& outByteCode,
 		char const*                 shaderPhysicalPath,
@@ -156,7 +156,7 @@ private:
 	void BindVertexBuffer(VertexBuffer* vertexBuffer);
 	void BindIndexBuffer(IndexBuffer* indexBuffer);
 
-	GPUTexture* CreateTextureInternal(
+	TextureData* CreateTextureInternal(
 		char const*                            name,
 		IntVec2                                dimensions,
 		D3D11_TEXTURE2D_DESC const*            textureDesc,
@@ -168,9 +168,7 @@ private:
 private:
 	RendererServerConfig m_config;
 
-	GPUTexture* m_defaultBlackTexture = nullptr;
-
-	Shader* m_currentShader = nullptr;
+	TextureData* m_defaultBlackTexture = nullptr;
 
 	VertexBuffer*   m_currentVertexBuffer                                           = nullptr;
 	IndexBuffer*    m_currentIndexBuffer                                            = nullptr;
@@ -181,7 +179,7 @@ private:
 	IDXGISwapChain*            m_d3dSwapChain        = nullptr;
 	ID3D11RenderTargetView*    m_d3dRenderTargetView = nullptr;
 	ID3DUserDefinedAnnotation* m_d3dAnnotation       = nullptr;
-	GPUTexture*                m_backBufferTexture   = nullptr;
+	TextureData*                m_backBufferTexture   = nullptr;
 
 	ID3D11BlendState* m_currentBlendState                  = nullptr;
 	BlendMode         m_desiredBlendMode                   = BlendMode::ALPHA;

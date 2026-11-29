@@ -16,6 +16,7 @@ SplitContainer::SplitContainer()
 void SplitContainer::BindMethods()
 {
 	BIND_THEME_ITEM(Theme::DataType::Constant, SplitContainer, separation);
+	BIND_THEME_ITEM(Theme::DataType::Constant, SplitContainer, minimum_grab_thickness);
 	BIND_THEME_ITEM(Theme::DataType::Constant, SplitContainer, grabber_length);
 	BIND_THEME_ITEM(Theme::DataType::Constant, SplitContainer, grabber_width);
 	BIND_THEME_ITEM(Theme::DataType::Constant, SplitContainer, grabber_separation);
@@ -29,13 +30,15 @@ void SplitContainer::BindMethods()
 
 void SplitContainer::OnThemeChanged()
 {
-	if (m_appliedSeparation != m_themeCache.separation)
+	if (m_appliedSeparation != m_themeCache.separation
+		|| m_appliedGrabThickness != m_themeCache.minimum_grab_thickness)
 	{
 		m_dragging = false;
 		m_hovering = false;
 	}
 
 	m_appliedSeparation = m_themeCache.separation;
+	m_appliedGrabThickness = m_themeCache.minimum_grab_thickness;
 	MarkDirty();
 }
 
@@ -56,6 +59,23 @@ AABB2 SplitContainer::GetDividerRect() const
 
 	return m_vertical ? AABB2(0.f, m_offset, GetSize().x, m_offset + GetSeparation())
 					  : AABB2(m_offset, 0.f, m_offset + GetSeparation(), GetSize().y);
+}
+
+AABB2 SplitContainer::GetGrabberRect() const
+{
+	AABB2 const divider = GetDividerRect();
+	if (divider.GetWidth() <= 0.f || divider.GetHeight() <= 0.f)
+	{
+		return AABB2::Zero;
+	}
+
+	float const thickness = std::max(GetSeparation(), static_cast<float>(m_themeCache.minimum_grab_thickness));
+	float const extra = (thickness - GetSeparation()) * 0.5f;
+	return m_vertical
+		? AABB2(0.f, std::max(0.f, divider.m_mins.y - extra), GetSize().x,
+			std::min(GetSize().y, divider.m_maxs.y + extra))
+		: AABB2(std::max(0.f, divider.m_mins.x - extra), 0.f,
+			std::min(GetSize().x, divider.m_maxs.x + extra), GetSize().y);
 }
 
 void SplitContainer::GetPanels(Control*& first, Control*& second) const
@@ -130,7 +150,7 @@ bool SplitContainer::GuiInput(InputEvent const& event)
 		}
 
 		if (event.m_pressed && first != nullptr && second != nullptr && GetSeparation() > 0.f
-			&& GetDividerRect().IsPointInside(event.m_position))
+			&& GetGrabberRect().IsPointInside(event.m_position))
 		{
 			m_dragging = true;
 			QueueRedraw();
@@ -155,7 +175,7 @@ bool SplitContainer::GuiInput(InputEvent const& event)
 	}
 	case InputEventType::MouseMotion:
 	{
-		AABB2 const divider = GetDividerRect();
+		AABB2 const divider = GetGrabberRect();
 		bool const  hovering =
 			divider.GetWidth() > 0.f && divider.GetHeight() > 0.f && divider.IsPointInside(event.m_position);
 		if (m_hovering != hovering)
@@ -183,7 +203,7 @@ CursorShape SplitContainer::GetCursorShape(Vector2 const& localPosition) const
 	Control* second;
 	GetPanels(first, second);
 	if (first != nullptr && second != nullptr && GetSeparation() > 0.f
-		&& (m_dragging || GetDividerRect().IsPointInside(localPosition)))
+		&& (m_dragging || GetGrabberRect().IsPointInside(localPosition)))
 	{
 		return m_vertical ? CursorShape::ResizeVertical : CursorShape::ResizeHorizontal;
 	}
@@ -233,6 +253,11 @@ void SplitContainer::OnNotification(int notification)
 
 		break;
 	}
+	case Notification_Resized:
+		m_dragging = false;
+		m_hovering = false;
+		QueueRedraw();
+		break;
 	case Notification_MouseExit:
 		m_hovering = false;
 		QueueRedraw();

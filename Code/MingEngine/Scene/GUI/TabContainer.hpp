@@ -25,6 +25,7 @@ private:
 		Color              font_disabled_color;
 		Color              drop_mark_color;
 		Ref<ThemeStyleBox> panel;
+		Ref<ThemeStyleBox> tabbar;
 		Ref<ThemeStyleBox> tab_normal;
 		Ref<ThemeStyleBox> tab_hover;
 		Ref<ThemeStyleBox> tab_selected;

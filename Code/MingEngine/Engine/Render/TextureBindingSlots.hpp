@@ -1,5 +1,13 @@
 #pragma once
 
+namespace SurfaceSamplerSlot
+{
+static const unsigned int PointClamp    = 12;
+static const unsigned int BilinearClamp = 13;
+static const unsigned int PointWrap     = 14;
+static const unsigned int BilinearWrap  = 15;
+} // namespace SurfaceSamplerSlot
+
 namespace SurfaceTextureSlot
 {
 static const unsigned int Diffuse = 0;

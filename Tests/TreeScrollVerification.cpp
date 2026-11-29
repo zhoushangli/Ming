@@ -18,7 +18,7 @@
 #include "MingEngine/Editor/UI/Popup/CreateNodePopup.hpp"
 #include "MingEngine/Editor/UI/Popup/SceneFilePopup.hpp"
 #include "MingEngine/Engine/Render/RenderServer.hpp"
-#include "MingEngine/Engine/Render/GPUTexture.hpp"
+#include "MingEngine/Engine/Render/SpriteSheet.hpp"
 #include <d3d11.h>
 #include <filesystem>
 #include <fstream>
@@ -289,7 +289,7 @@ void Verify(Engine& engine, bool preview)
 void CaptureRenderedFrame(Engine& engine, std::string const& path)
 {
 	auto* viewport = static_cast<Viewport*>(engine.m_sceneSystem->GetSceneTree()->GetRoot());
-	auto* texture  = engine.m_renderServer->ViewportGetTexture(viewport->GetViewportRID());
+	auto* texture  = engine.m_renderServer->GetTextureData(engine.m_renderServer->ViewportGetTexture(viewport->GetViewportRID()));
 	Check(texture != nullptr, "rendered viewport texture exists");
 	ID3D11Resource* resource = nullptr;
 	texture->GetShaderResourceView()->GetResource(&resource);

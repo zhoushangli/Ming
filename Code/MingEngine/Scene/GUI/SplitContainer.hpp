@@ -13,10 +13,11 @@ class SplitContainer : public Container
 private:
 	struct ThemeCache
 	{
-		int                separation         = 0;
-		int                grabber_length     = 0;
-		int                grabber_width      = 0;
-		int                grabber_separation = 0;
+		int                separation             = 0;
+		int                minimum_grab_thickness = 0;
+		int                grabber_length         = 0;
+		int                grabber_width          = 0;
+		int                grabber_separation     = 0;
 		Color              grabber_color;
 		Color              grabber_hover_color;
 		Color              grabber_pressed_color;
@@ -33,6 +34,7 @@ public:
 	float   GetSplitOffset() const { return m_offset; }
 	Vector2 GetInternalMinimumSize() const override;
 	AABB2   GetDividerRect() const;
+	AABB2   GetGrabberRect() const;
 
 	void SetVertical(bool vertical);
 	void SetSplitRatio(float ratio);
@@ -55,6 +57,7 @@ private:
 	ThemeCache            m_themeCache;
 	bool                  m_hovering          = false;
 	int                   m_appliedSeparation = 0;
+	int                   m_appliedGrabThickness = 0;
 	bool                  m_vertical          = false;
 	bool                  m_dragging          = false;
 	float                 m_ratio             = 0.5f;

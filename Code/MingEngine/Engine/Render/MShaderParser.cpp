@@ -165,6 +165,62 @@ void EraseDeclaration(std::string& source, size_t begin, size_t end)
 	}
 }
 
+void ParseRenderMode(std::vector<Token> const& tokens, size_t& index, ShaderConfig& config)
+{
+	Expect(tokens, index, "render_mode");
+	std::unordered_set<std::string> dimensions;
+	bool wireframe = false;
+	bool cullBack = true;
+	while (true)
+	{
+		std::string const& mode = tokens[index].m_text;
+		std::string dimension;
+		if (mode == "blend_opaque" || mode == "blend_alpha" || mode == "blend_additive")
+		{
+			dimension = "blend";
+			config.m_blendMode = mode == "blend_opaque" ? BlendMode::OPAQUE
+				: mode == "blend_alpha" ? BlendMode::ALPHA : BlendMode::ADDITIVE;
+		}
+		else if (mode == "depth_disabled" || mode == "depth_read_only_always"
+			|| mode == "depth_read_only_less_equal" || mode == "depth_read_write_less_equal")
+		{
+			dimension = "depth";
+			config.m_depthMode = mode == "depth_disabled" ? DepthMode::DISABLED
+				: mode == "depth_read_only_always" ? DepthMode::READ_ONLY_ALWAYS
+				: mode == "depth_read_only_less_equal" ? DepthMode::READ_ONLY_LESS_EQUAL
+				: DepthMode::READ_WRITE_LESS_EQUAL;
+		}
+		else if (mode == "cull_back" || mode == "cull_disabled")
+		{
+			dimension = "cull";
+			cullBack = mode == "cull_back";
+		}
+		else if (mode == "solid" || mode == "wireframe")
+		{
+			dimension = "fill";
+			wireframe = mode == "wireframe";
+		}
+		else
+		{
+			Fail(tokens, index, "unknown render mode: " + mode);
+		}
+		if (!dimensions.insert(dimension).second)
+		{
+			Fail(tokens, index, "duplicate or conflicting render mode: " + mode);
+		}
+		++index;
+		if (tokens[index].m_text != ",")
+		{
+			break;
+		}
+		++index;
+	}
+	Expect(tokens, index, ";");
+	config.m_rasterizerMode = wireframe
+		? (cullBack ? RasterizerMode::WIREFRAME_CULL_BACK : RasterizerMode::WIREFRAME_CULL_NONE)
+		: (cullBack ? RasterizerMode::SOLID_CULL_BACK : RasterizerMode::SOLID_CULL_NONE);
+}
+
 std::string ParseNumber(std::vector<Token> const& tokens, size_t& index, bool integer)
 {
 	std::string number;
@@ -447,6 +503,7 @@ bool MShaderParser::Parse(std::string const& source, std::string const& path, MS
 		EraseDeclaration(result.m_source, begin, tokens[index - 1].m_end);
 
 		bool declarationsEnded = false;
+		bool hasRenderMode = false;
 		std::unordered_set<std::string> names;
 		std::string group;
 		while (!tokens[index].m_text.empty())
@@ -457,13 +514,22 @@ bool MShaderParser::Parse(std::string const& source, std::string const& path, MS
 			{
 				Fail(tokens, index, "shader_type must appear once at the start");
 			}
-			if (text == "uniform" || text == "group_uniforms")
+			if (text == "uniform" || text == "group_uniforms" || text == "render_mode")
 			{
 				if (declarationsEnded)
 				{
-					Fail(tokens, index, "uniform declarations and groups must precede HLSL definitions");
+					Fail(tokens, index, "MShader declarations must precede HLSL definitions");
 				}
-				if (text == "uniform")
+				if (text == "render_mode")
+				{
+					if (hasRenderMode)
+					{
+						Fail(tokens, index, "render_mode must appear at most once");
+					}
+					hasRenderMode = true;
+					ParseRenderMode(tokens, index, result.m_config);
+				}
+				else if (text == "uniform")
 				{
 					ParseUniform(tokens, index, result, names, group);
 				}

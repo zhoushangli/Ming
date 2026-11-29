@@ -5,7 +5,7 @@
 #include "MingEngine/Scene/Resource/ShaderResource.hpp"
 
 class BitmapFont;
-class GPUTexture;
+struct TextureData;
 class Renderer;
 class VertexBuffer;
 
@@ -75,6 +75,6 @@ public:
 	VertexBuffer*       vertexBuffer = nullptr;
 
 private:
-	GPUTexture*         m_texture = nullptr;
+	RID         m_texture = RID::Invalid;
 	Ref<ShaderResource> m_shaderResource;
 };

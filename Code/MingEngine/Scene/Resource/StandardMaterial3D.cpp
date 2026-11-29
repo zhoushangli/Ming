@@ -13,10 +13,28 @@ StandardMaterial3D::StandardMaterial3D()
 
 void StandardMaterial3D::PrepareShader()
 {
-	if (m_shaderResource->IsEmpty())
+	if (!m_shaderResource->IsEmpty() || m_shaderCompileAttempted
+		|| g_engine == nullptr || g_engine->m_renderServer == nullptr)
 	{
-		SetShaderResource(g_engine->m_renderServer->GetBuiltinShaderResource("DefaultLit", BuiltinShaders::DefaultLit));
+		return;
 	}
+
+	m_shaderCompileAttempted = true;
+	std::string source = BuiltinShaders::BuildSurfaceShaderSource(
+		"void vertex(inout VertexContext v) {}\nvoid fragment(inout FragmentContext f) {}\n",
+		"Ming/StandardMaterial3D.hlsl");
+	RID shader = g_engine->m_renderServer->CreateShader("StandardMaterial3D", source, {}, ShaderConfig());
+	if (!shader.IsValid())
+	{
+		ERR_PRINT("Failed to compile StandardMaterial3D shader.");
+		return;
+	}
+
+	auto resource = CreateRef<ShaderResource>();
+	resource->SetName("StandardMaterial3D");
+	resource->SetUniforms(BuiltinShaders::GetMaterialUniforms(false));
+	resource->SetShaderRID(shader);
+	SetShaderResource(resource);
 }
 
 void StandardMaterial3D::BindMethods()
@@ -36,19 +54,6 @@ void StandardMaterial3D::BindMethods()
 	ClassDatabase::BindMethod("SetTint", &StandardMaterial3D::SetTint, { "value" });
 	ClassDatabase::BindMethod("GetTint", &StandardMaterial3D::GetTint, {});
 	ADD_PROPERTY(PropertyInfo(Variant::Type::Color, "tint", PropertyInfo::Hint::None, "", PropertyInfo::UsageFlags::Default), "SetTint", "GetTint");
-
-	ClassDatabase::BindMethod("SetBlendMode", &StandardMaterial3D::SetBlendMode, { "value" });
-	ClassDatabase::BindMethod("GetBlendMode", &StandardMaterial3D::GetBlendMode, {});
-	ADD_GROUP("Render State");
-	ADD_PROPERTY(PropertyInfo(Variant::Type::Int, "blend_mode", PropertyInfo::Hint::Enum, "Alpha:0,Additive:1,Opaque:2", PropertyInfo::UsageFlags::Default), "SetBlendMode", "GetBlendMode");
-
-	ClassDatabase::BindMethod("SetDepthMode", &StandardMaterial3D::SetDepthMode, { "value" });
-	ClassDatabase::BindMethod("GetDepthMode", &StandardMaterial3D::GetDepthMode, {});
-	ADD_PROPERTY(PropertyInfo(Variant::Type::Int, "depth_mode", PropertyInfo::Hint::Enum, "Disabled:0,Read Only Always:1,Read Only Less or Equal:2,Read Write Less or Equal:3", PropertyInfo::UsageFlags::Default), "SetDepthMode", "GetDepthMode");
-
-	ClassDatabase::BindMethod("SetRasterizerMode", &StandardMaterial3D::SetRasterizerMode, { "value" });
-	ClassDatabase::BindMethod("GetRasterizerMode", &StandardMaterial3D::GetRasterizerMode, {});
-	ADD_PROPERTY(PropertyInfo(Variant::Type::Int, "rasterizer_mode", PropertyInfo::Hint::Enum, "Solid Cull None:0,Solid Cull Back:1,Wireframe Cull None:2,Wireframe Cull Back:3", PropertyInfo::UsageFlags::Default), "SetRasterizerMode", "GetRasterizerMode");
 
 	ClassDatabase::BindMethod("SetSamplerMode", &StandardMaterial3D::SetSamplerMode, { "value" });
 	ClassDatabase::BindMethod("GetSamplerMode", &StandardMaterial3D::GetSamplerMode, {});

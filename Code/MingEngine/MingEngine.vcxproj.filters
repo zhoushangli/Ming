@@ -234,6 +234,12 @@
     <ClCompile Include="Editor\UI\Inspector\InspectorPanel.cpp">
       <Filter>Editor\UI\Inspector</Filter>
     </ClCompile>
+    <ClCompile Include="Editor\UI\Inspector\EditorInspector.cpp">
+      <Filter>Editor\UI\Inspector</Filter>
+    </ClCompile>
+    <ClCompile Include="Editor\UI\Inspector\InspectorPropertyResource.cpp">
+      <Filter>Editor\UI\Inspector</Filter>
+    </ClCompile>
     <ClCompile Include="Editor\UI\Inspector\InspectorProperty.cpp">
       <Filter>Editor\UI\Inspector</Filter>
     </ClCompile>
@@ -375,13 +381,13 @@
     <ClCompile Include="Engine\Render\Renderer.cpp">
       <Filter>Engine\Render</Filter>
     </ClCompile>
-    <ClCompile Include="Engine\Render\Shader.cpp">
+    <ClCompile Include="Engine\Render\RenderContext.cpp">
       <Filter>Engine\Render</Filter>
     </ClCompile>
     <ClCompile Include="Engine\Render\SpriteAnimDefinition.cpp">
       <Filter>Engine\Render</Filter>
     </ClCompile>
-    <ClCompile Include="Engine\Render\GPUTexture.cpp">
+    <ClCompile Include="Engine\Render\SpriteSheet.cpp">
       <Filter>Engine\Render</Filter>
     </ClCompile>
     <ClCompile Include="Engine\Render\VertexBuffer.cpp">
@@ -827,6 +833,9 @@
     <ClInclude Include="Editor\UI\Inspector\InspectorPanel.hpp">
       <Filter>Editor\UI\Inspector</Filter>
     </ClInclude>
+    <ClInclude Include="Editor\UI\Inspector\EditorInspector.hpp">
+      <Filter>Editor\UI\Inspector</Filter>
+    </ClInclude>
     <ClInclude Include="Editor\UI\Panels\OutputPanel.hpp">
       <Filter>Editor\UI\Panels</Filter>
     </ClInclude>
@@ -974,16 +983,13 @@
     <ClInclude Include="Engine\Render\Renderer.hpp">
       <Filter>Engine\Render</Filter>
     </ClInclude>
-    <ClInclude Include="Engine\Render\Shader.hpp">
-      <Filter>Engine\Render</Filter>
-    </ClInclude>
     <ClInclude Include="Engine\Render\SpriteAnimDefinition.hpp">
       <Filter>Engine\Render</Filter>
     </ClInclude>
     <ClInclude Include="Engine\Render\TextureBindingSlots.hpp">
       <Filter>Engine\Render</Filter>
     </ClInclude>
-    <ClInclude Include="Engine\Render\GPUTexture.hpp">
+    <ClInclude Include="Engine\Render\SpriteSheet.hpp">
       <Filter>Engine\Render</Filter>
     </ClInclude>
     <ClInclude Include="Engine\Render\VertexBuffer.hpp">

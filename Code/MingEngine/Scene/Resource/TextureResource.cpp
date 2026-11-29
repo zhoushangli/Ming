@@ -7,7 +7,7 @@
 
 TextureResource::~TextureResource()
 {
-	// The registration is released while the RenderServer still owns the GPUTexture.
+	// The registration is released while the RenderServer still owns the TextureData.
 	RenderServer* server = (g_engine != nullptr) ? g_engine->m_renderServer : nullptr;
 	if (server != nullptr && m_textureRID.IsValid())
 	{
@@ -23,40 +23,43 @@ bool TextureResource::IsEmpty() const
 
 bool TextureResource::MoveFrom(Resource&& other)
 {
-	// 1) Validate type
-	TextureResource* otherTex = dynamic_cast<TextureResource*>(&other);
-	if (otherTex == nullptr)
+	auto* source = dynamic_cast<TextureResource*>(&other);
+	if (source == nullptr || source == this)
 	{
 		return false;
 	}
 
-	// 2) Move CPU image data
-	m_name           = std::move(otherTex->m_name);
-	m_virtualPath    = std::move(otherTex->m_virtualPath);
-	m_sourceFilePath = std::move(otherTex->m_sourceFilePath);
-	m_image       = std::move(otherTex->m_image);
-
-	// 3) Hand the loaded GPU texture to the registration of this resource.
-	//    The other resource gives up its RID so it cannot free what this one keeps.
-	RenderServer* server = (g_engine != nullptr) ? g_engine->m_renderServer : nullptr;
+	RenderServer* server = g_engine != nullptr ? g_engine->m_renderServer : nullptr;
 	if (server != nullptr)
 	{
 		if (m_textureRID.IsValid())
 		{
-			server->TextureRefresh(m_textureRID, *this);
+			if (!server->TextureRefresh(m_textureRID, *source))
+			{
+				return false;
+			}
+		}
+		else if (source->m_textureRID.IsValid())
+		{
+			m_textureRID = source->m_textureRID;
+			source->m_textureRID = RID::Invalid;
 		}
 		else
 		{
-			m_textureRID = server->TextureCreate(*this);
+			m_textureRID = server->TextureCreate(*source);
+			if (!m_textureRID.IsValid())
+			{
+				return false;
+			}
 		}
-
-		if (otherTex->m_textureRID.IsValid())
-		{
-			server->TextureFree(otherTex->m_textureRID);
-			otherTex->m_textureRID = RID::Invalid;
-		}
+		server->TextureFree(source->m_textureRID);
+		source->m_textureRID = RID::Invalid;
 	}
 
+	m_name = std::move(source->m_name);
+	m_virtualPath = std::move(source->m_virtualPath);
+	m_sourceFilePath = std::move(source->m_sourceFilePath);
+	m_image = std::move(source->m_image);
 	return true;
 }
 
@@ -72,7 +75,7 @@ bool TextureResource::InitGPUResources()
 
 	if (m_textureRID.IsValid())
 	{
-		server->TextureRefresh(m_textureRID, *this);
+		return server->TextureRefresh(m_textureRID, *this);
 	}
 	else
 	{

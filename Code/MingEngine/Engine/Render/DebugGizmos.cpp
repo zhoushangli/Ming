@@ -207,6 +207,10 @@ void DebugGizmos::Startup(DebugRenderConfig const& config)
 void DebugGizmos::Shutdown()
 {
 
+	for (auto& requests : s_renderRequests)
+	{
+		requests.clear();
+	}
 	s_debugRenderConfig.m_renderer = nullptr;
 	s_debugObjects.clear();
 	s_debugMessages.clear();

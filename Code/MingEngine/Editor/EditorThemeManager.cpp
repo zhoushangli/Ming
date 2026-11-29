@@ -218,7 +218,8 @@ Ref<Theme> EditorThemeManager::CreateTheme()
 	theme->SetStyleBox("grabber_hover", "ScrollContainer", box(muted, Color::Transparent, 0.f, 0.f, 0.f));
 	theme->SetStyleBox("grabber_pressed", "ScrollContainer", box(accent, Color::Transparent, 0.f, 0.f, 0.f));
 
-	theme->SetConstant("separation", "SplitContainer", 8);
+	theme->SetConstant("separation", "SplitContainer", 4);
+	theme->SetConstant("minimum_grab_thickness", "SplitContainer", 8);
 	theme->SetConstant("grabber_length", "SplitContainer", 18);
 	theme->SetConstant("grabber_width", "SplitContainer", 1);
 	theme->SetConstant("grabber_separation", "SplitContainer", 5);
@@ -238,6 +239,17 @@ Ref<Theme> EditorThemeManager::CreateTheme()
 	theme->SetTypeVariation("EditorPrimaryButton", "Button");
 	theme->SetTypeVariation("EditorWorkspaceButton", "Button");
 	theme->SetTypeVariation("EditorDockTabs", "TabContainer");
+	auto dockPanel = box(panel, Color::Transparent, 0.f, 3.f, 0.f);
+	dockPanel->SetContentMargin(ThemeStyleBox::Side::Bottom, 3.f);
+	dockPanel->SetCornerRadius(ThemeStyleBox::Corner::BottomLeft, ThemeRadii::Panel);
+	dockPanel->SetCornerRadius(ThemeStyleBox::Corner::BottomRight, ThemeRadii::Panel);
+	theme->SetStyleBox("panel", "EditorDockTabs", dockPanel);
+	auto dockBar = box(field, Color::Transparent, 0.f, 0.f, 0.f);
+	dockBar->SetCornerRadius(ThemeStyleBox::Corner::TopLeft, ThemeRadii::Panel);
+	dockBar->SetCornerRadius(ThemeStyleBox::Corner::TopRight, ThemeRadii::Panel);
+	theme->SetStyleBox("tabbar", "EditorDockTabs", dockBar);
+	theme->SetTypeVariation("EditorDockPage", "EditorPanel");
+	theme->SetStyleBox("panel", "EditorDockPage", box(panel, Color::Transparent, 0.f, 0.f, 0.f));
 	theme->SetTypeVariation("EditorInspectorTitle", "Label");
 	theme->SetTypeVariation("EditorPropertyTitle", "Label");
 	theme->SetTypeVariation("EditorErrorLabel", "Label");
@@ -245,6 +257,49 @@ Ref<Theme> EditorThemeManager::CreateTheme()
 	theme->SetTypeVariation("EditorInspectorClassLabel", "Label");
 	theme->SetTypeVariation("EditorStatusLabel", "Label");
 	theme->SetStyleBox("panel", "EditorInspectorClassHeader", box(elevated, Color::Transparent, 0.f, 5.f, 5.f));
+	theme->SetTypeVariation("EditorResourceCollapsed", "PanelContainer");
+	theme->SetStyleBox("panel", "EditorResourceCollapsed", box(Color::Transparent, Color::Transparent, 0.f, 0.f, 0.f));
+	for (int level = 1; level <= 16; ++level)
+	{
+		float const accentHue = (accent.g - accent.b) / (accent.r - accent.b) / 6.f;
+		float const hue = std::fmod(accentHue + (level - 1) * 0.125f, 1.f) * 6.f;
+		float const chroma = accent.r - accent.b;
+		float const x = chroma * (1.f - std::abs(std::fmod(hue, 2.f) - 1.f));
+		Color const rotated = hue < 1.f ? Color(chroma, x, 0.f)
+			: hue < 2.f ? Color(x, chroma, 0.f)
+			: hue < 3.f ? Color(0.f, chroma, x)
+			: hue < 4.f ? Color(0.f, x, chroma)
+			: hue < 5.f ? Color(x, 0.f, chroma) : Color(chroma, 0.f, x);
+		Color const color(rotated.r + accent.b, rotated.g + accent.b, rotated.b + accent.b);
+		auto blend = [&color](Color const& base, float amount)
+		{
+			return Color(base.r + (color.r - base.r) * amount,
+				base.g + (color.g - base.g) * amount, base.b + (color.b - base.b) * amount);
+		};
+		std::string const suffix = std::to_string(level);
+		theme->SetTypeVariation("EditorResourceFrame" + suffix, "PanelContainer");
+		auto frame = box(blend(panel, 0.06f), blend(border, 0.45f), 1.f, 1.f, 1.f);
+		frame->SetCornerRadiusAll(ThemeRadii::Panel);
+		theme->SetStyleBox("panel", "EditorResourceFrame" + suffix, frame);
+		theme->SetTypeVariation("EditorResourceHeader" + suffix, "PanelContainer");
+		auto header = box(blend(field, 0.28f), Color::Transparent, 0.f, 4.f, 2.5f);
+		header->SetCornerRadiusAll(ThemeRadii::Panel - 1.f);
+		header->SetCornerRadius(ThemeStyleBox::Corner::BottomLeft, 0.f);
+		header->SetCornerRadius(ThemeStyleBox::Corner::BottomRight, 0.f);
+		theme->SetStyleBox("panel", "EditorResourceHeader" + suffix, header);
+		theme->SetTypeVariation("EditorSubInspector" + suffix, "PanelContainer");
+		theme->SetStyleBox("panel", "EditorSubInspector" + suffix,
+			box(blend(panel, 0.06f), Color::Transparent, 0.f, 4.f, 4.f));
+		theme->SetTypeVariation("EditorInspectorClassHeader" + suffix, "EditorInspectorClassHeader");
+		theme->SetStyleBox("panel", "EditorInspectorClassHeader" + suffix,
+			box(blend(elevated, 0.12f), Color::Transparent, 0.f, 5.f, 5.f));
+		theme->SetTypeVariation("EditorResourceExpanded" + suffix, "EditorScriptButton");
+		for (char const* state : { "normal", "hover", "pressed", "hover_pressed" })
+		{
+			theme->SetStyleBox(state, "EditorResourceExpanded" + suffix,
+				box(blend(field, std::string(state) == "normal" ? 0.18f : 0.28f), Color::Transparent, 0.f, 4.f, 2.5f));
+		}
+	}
 	theme->SetFontSize("font_size", "EditorInspectorClassLabel", 15);
 	theme->SetFontSize("font_size", "EditorStatusLabel", 13);
 	theme->SetColor("font_color", "EditorStatusLabel", dim);
@@ -371,7 +426,7 @@ Ref<Theme> EditorThemeManager::CreateTheme()
 		theme->SetIcon(std::string(icon.m_name), "EditorIcons", EditorIcons::GetIconTexture(std::string(icon.m_name)));
 	}
 
-	theme->SetStyleBox("panel", "EditorPanel", box(panel, Color::Transparent, 0.f, 0.f, 0.f));
+	theme->SetStyleBox("panel", "EditorPanel", box(panel, Color::Transparent, 0.f, 3.f, 3.f));
 
 	theme->SetConstant("panel_margin", "Editor", 5);
 	theme->SetConstant("content_padding", "Editor", 10);
@@ -457,6 +512,47 @@ Ref<Theme> EditorThemeManager::CreateTheme()
 	theme->SetConstant("node_description_height", "Editor", 80);
 	theme->SetConstant("gizmo_size", "Editor", 104);
 	ApplyThemeCornerRadii(theme);
+	for (char const* state : { "tab_normal", "tab_hover", "tab_selected", "tab_selected_hover", "tab_disabled", "tab_focus" })
+	{
+		auto source = theme->GetStyleBox(state, "TabContainer");
+		auto tab = box(source->GetBackgroundColor(), source->GetBorderColor(), 0.f, 0.f, 0.f);
+		for (int i = 0; i < 4; ++i)
+		{
+			auto const side = static_cast<ThemeStyleBox::Side>(i);
+			tab->SetContentMargin(side, source->GetContentMargin(side));
+			tab->SetBorderWidth(side, source->GetBorderWidth(side));
+		}
+		tab->SetCornerRadius(ThemeStyleBox::Corner::TopLeft, ThemeRadii::Panel);
+		tab->SetCornerRadius(ThemeStyleBox::Corner::TopRight, ThemeRadii::Panel);
+		theme->SetStyleBox(state, "EditorDockTabs", tab);
+	}
+	theme->SetTypeVariation("EditorDockBottomTabs", "EditorDockTabs");
+	for (char const* name : { "panel", "tabbar", "tab_normal", "tab_hover", "tab_selected", "tab_selected_hover", "tab_disabled", "tab_focus" })
+	{
+		auto source = theme->GetStyleBox(name, "EditorDockTabs");
+		auto style = box(source->GetBackgroundColor(), source->GetBorderColor(), 0.f, 0.f, 0.f);
+		for (int i = 0; i < 4; ++i)
+		{
+			auto const side = static_cast<ThemeStyleBox::Side>(i);
+			style->SetContentMargin(side, source->GetContentMargin(side));
+			style->SetBorderWidth(side, source->GetBorderWidth(side));
+		}
+		bool const panelStyle = std::string(name) == "panel";
+		style->SetCornerRadius(panelStyle ? ThemeStyleBox::Corner::TopLeft : ThemeStyleBox::Corner::BottomLeft, ThemeRadii::Panel);
+		style->SetCornerRadius(panelStyle ? ThemeStyleBox::Corner::TopRight : ThemeStyleBox::Corner::BottomRight, ThemeRadii::Panel);
+		if (panelStyle)
+		{
+			style->SetContentMargin(ThemeStyleBox::Side::Top, 3.f);
+			style->SetContentMargin(ThemeStyleBox::Side::Bottom, 0.f);
+		}
+		theme->SetStyleBox(name, "EditorDockBottomTabs", style);
+	}
+	for (int level = 1; level <= 16; ++level)
+	{
+		auto body = theme->GetStyleBox("panel", "EditorSubInspector" + std::to_string(level));
+		body->SetCornerRadius(ThemeStyleBox::Corner::BottomLeft, ThemeRadii::Panel - 1.f);
+		body->SetCornerRadius(ThemeStyleBox::Corner::BottomRight, ThemeRadii::Panel - 1.f);
+	}
 	theme->SetTypeVariation("EditorSettingsTabs", "TabContainer");
 	theme->SetColor("font_color", "EditorSettingsTabs", muted);
 	theme->SetColor("font_selected_color", "EditorSettingsTabs", text);
@@ -642,6 +738,7 @@ Ref<Theme> EditorThemeManager::CreateScaledTheme(Ref<Theme> const& baseTheme, fl
 		{ "SplitContainer", "grabber_separation" },
 		{ "SplitContainer", "grabber_width" },
 		{ "SplitContainer", "separation" },
+		{ "SplitContainer", "minimum_grab_thickness" },
 		{ "TabContainer", "drop_mark_width" },
 		{ "TabContainer", "page_separation" },
 		{ "TabContainer", "tab_height" },

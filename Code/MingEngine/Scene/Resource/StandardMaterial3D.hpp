@@ -21,19 +21,13 @@ public:
 	void SetSGETexture(Ref<TextureResource> const& value) { SetParameter("sge_texture", Variant::FromRef(value.Get())); }
 	Ref<TextureResource> GetSGETexture() { return Ref<TextureResource>(dynamic_cast<TextureResource*>(GetParameter("sge_texture").As<Object*>())); }
 
-	void SetBlendMode(BlendMode value) { MaterialResource::SetBlendMode(value); }
-	BlendMode GetBlendMode() const { return m_blendMode; }
-
-	void SetDepthMode(DepthMode value) { MaterialResource::SetDepthMode(value); }
-	DepthMode GetDepthMode() const { return m_depthMode; }
-
-	void SetRasterizerMode(RasterizerMode value) { MaterialResource::SetRasterizerMode(value); }
-	RasterizerMode GetRasterizerMode() const { return m_rasterizerMode; }
-
 	void SetSamplerMode(SamplerMode value) { MaterialResource::SetSamplerMode(value); }
 	SamplerMode GetSamplerMode() const { return m_samplerMode; }
 
 protected:
 	static void BindMethods();
 	void PrepareShader() override;
+
+private:
+	bool m_shaderCompileAttempted = false;
 };

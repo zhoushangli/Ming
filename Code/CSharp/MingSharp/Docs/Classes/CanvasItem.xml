@@ -1,8 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <class name="CanvasItem">
   <brief_description>Base class for nodes drawn on a 2D canvas.</brief_description>
-  <description>Controls inherit this class. An item can be hidden by its own visibility setting or by a parent item.</description>
+  <description>Controls inherit this class. Visibility follows the parent hierarchy. Texture filter and repeat inherit explicit parent CanvasItem settings independently; unresolved settings use this item's material. Sampling overrides apply only to command images.</description>
   <methods>
+    <method name="SetTextureFilter">
+      <description>Sets command-image filtering: 0 inherits, 1 uses nearest, and 2 uses linear filtering. An unresolved inheritance chain uses this item's material.</description>
+    </method>
+    <method name="GetTextureFilter">
+      <description>Returns the configured filter, including 0 for inheritance.</description>
+    </method>
+    <method name="SetTextureRepeat">
+      <description>Sets command-image repetition: 0 inherits, 1 clamps, and 2 repeats. Other material textures retain their sampling settings.</description>
+    </method>
+    <method name="GetTextureRepeat">
+      <description>Returns the configured repeat mode, including 0 for inheritance.</description>
+    </method>
     <method name="SetMaterial">
       <description>Assigns a StandardMaterial2D. An empty reference uses the engine default canvas material. Parent material settings are not inherited.</description>
       <param name="material">Canvas material or an empty reference.</param>

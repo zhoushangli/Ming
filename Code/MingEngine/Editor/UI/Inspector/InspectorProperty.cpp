@@ -194,8 +194,19 @@ InspectorProperty::~InspectorProperty()
 		m_options->SetValueChangedCallback({});
 	}
 
-	m_root->SetVisible(false);
-	m_root->QueueFree();
+	if (m_resourceButton != nullptr)
+	{
+		m_resourceButton->SetPressedCallback({});
+		m_resourceButton->SetDragCallbacks({}, {}, {});
+	}
+	if (m_resourceMenu != nullptr)
+	{
+		m_resourceMenu->SetPressedCallback({});
+	}
+
+	GetControl()->SetName("RetiredProperty");
+	GetControl()->SetVisible(false);
+	GetControl()->QueueFree();
 }
 
 Control* InspectorProperty::GetControl() const
@@ -501,21 +512,7 @@ void InspectorProperty::BuildResource()
 	m_resourceButton->SetTextOverrunBehavior(TextOverrunBehavior::EllipsisAlways);
 	m_resourceButton->SetHorizontalSizeFlags(Control::Size_ExpandFill);
 	m_resourceButton->SetText("<empty>");
-	m_resourceButton->SetPressedCallback([this]()
-	{
-		Ref<Resource> resource(ReadValue());
-		if (resource.IsValid())
-		{
-			if (m_info.m_name == "script")
-			{
-				EditorNode::Get()->OpenCSharpScript(resource->GetVirtualPath());
-			}
-			else
-			{
-				EditorNode::Get()->m_editorUI->GetPanel<InspectorPanel>().EditResource(resource);
-			}
-		}
-	});
+	m_resourceButton->SetPressedCallback([this]() { ResourcePressed(); });
 	row->AddNode(m_resourceButton);
 	m_resourceButton->SetDragCallbacks([this](Vector2 const&, GuiDragData& data)
 	{
@@ -605,6 +602,22 @@ void InspectorProperty::BuildResource()
 		tooltip->AddNode(m_resourceHint);
 	}
 
+}
+
+void InspectorProperty::ResourcePressed()
+{
+	Ref<Resource> resource(ReadValue());
+	if (resource.IsValid())
+	{
+		if (m_info.m_name == "script")
+		{
+			EditorNode::Get()->OpenCSharpScript(resource->GetVirtualPath());
+		}
+		else
+		{
+			EditorNode::Get()->m_editorUI->GetPanel<InspectorPanel>().EditResource(resource);
+		}
+	}
 }
 
 void InspectorProperty::ShowResourceMenu()
