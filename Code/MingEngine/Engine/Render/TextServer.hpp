@@ -82,6 +82,9 @@ public:
 	int                   GetGlyphIndex(RID font, char32_t codePoint) const;
 	TextLineConfig        GetFontMetrics(RID font, float pixelHeight) const;
 	TextLine              GetTextLine(RID font, String const& text, float pixelHeight) const;
+	// Return word start/end column pairs, excluding surrounding whitespace.
+	// e.g. GetWordBreaks("one two") returns { 0, 3, 4, 7 }.
+	static std::vector<int> GetWordBreaks(String const& text);
 	std::vector<TextLine> GetTextLines(
 		RID font, String const& text, float pixelHeight, float width, AutowrapMode wrap) const;
 	TextLine TrimTextLine(

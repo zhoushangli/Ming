@@ -6,6 +6,10 @@
 #include "MingEngine/Editor/EditorNode.hpp"
 #include "MingEngine/Scene/Core/Viewport.hpp"
 #include "MingEngine/Scene/Core/SceneTree.hpp"
+#include "MingEngine/Scene/GUI/MenuBar.hpp"
+#include "MingEngine/Scene/GUI/PopupPanel.hpp"
+#include "MingEngine/Scene/GUI/PanelContainer.hpp"
+#include "MingEngine/Scene/GUI/VBoxContainer.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -19,6 +23,15 @@ LineEdit::LineEdit()
 
 LineEdit::~LineEdit()
 {
+	if (auto* popup = ObjectDatabase::GetInstance<PopupPanel>(m_contextMenuID))
+	{
+		popup->SetClosedCallback({});
+		popup->SetKeyCallback({});
+		popup->SetPointerCallback({});
+		popup->Close(false);
+		popup->QueueFree();
+	}
+
 	if (EditorNode* editor = EditorNode::Get())
 	{
 		editor->GetUndoRedo().ClearHistory(GetObjectID());
@@ -172,6 +185,7 @@ void LineEdit::SetEditable(bool editable)
 	{
 		return;
 	}
+	CloseContextMenu(false);
 
 	m_editable = editable;
 	QueueRedraw();
@@ -187,6 +201,7 @@ void LineEdit::SetDisabled(bool disabled)
 	{
 		return;
 	}
+	CloseContextMenu(false);
 
 	m_disabled = disabled;
 	QueueRedraw();
@@ -552,6 +567,192 @@ int LineEdit::GetColumnAtPosition(float localX) const
 	return column;
 }
 
+int LineEdit::GetWordColumn(int column, bool right) const
+{
+	std::vector<int> const breaks = TextServer::GetWordBreaks(m_text);
+	if (right)
+	{
+		for (size_t index = 1; index < breaks.size(); index += 2)
+		{
+			if (breaks[index] > column)
+			{
+				return breaks[index];
+			}
+		}
+		return static_cast<int>(m_text.Length());
+	}
+	for (int index = static_cast<int>(breaks.size()) - 2; index >= 0; index -= 2)
+	{
+		if (breaks[index] < column)
+		{
+			return breaks[index];
+		}
+	}
+	return 0;
+}
+
+void LineEdit::SelectWord(int column)
+{
+	if (m_text.IsEmpty())
+	{
+		return;
+	}
+	column = std::min(column, static_cast<int>(m_text.Length()) - 1);
+	std::vector<int> const words = TextServer::GetWordBreaks(m_text);
+	int previousEnd = 0;
+	for (size_t index = 0; index + 1 < words.size(); index += 2)
+	{
+		if (column < words[index])
+		{
+			Select(previousEnd, words[index]);
+			return;
+		}
+		if (column < words[index + 1])
+		{
+			Select(words[index], words[index + 1]);
+			return;
+		}
+		previousEnd = words[index + 1];
+	}
+	Select(previousEnd, static_cast<int>(m_text.Length()));
+}
+
+void LineEdit::CloseContextMenu(bool restoreFocus)
+{
+	if (auto* popup = ObjectDatabase::GetInstance<PopupPanel>(m_contextMenuID))
+	{
+		popup->Close(restoreFocus);
+	}
+	m_contextMenuOpen = false;
+}
+
+void LineEdit::OpenContextMenu(Vector2 const& position)
+{
+	if (GetViewport() == nullptr)
+	{
+		return;
+	}
+	PopupPanel* popup = ObjectDatabase::GetInstance<PopupPanel>(m_contextMenuID);
+	if (popup == nullptr)
+	{
+		popup = MemNew<PopupPanel>();
+		popup->SetSerializable(false);
+		popup->SetName("LineEditContextMenu");
+		m_contextMenuID = popup->GetObjectID();
+		GetViewport()->AddNode(popup);
+		m_contextPanel = MemNew<PanelContainer>();
+		m_contextPanel->SetThemeTypeVariation("EditorMenuPopup");
+		popup->AddNode(m_contextPanel);
+		m_contextContent = MemNew<VBoxContainer>();
+		m_contextContent->SetSeparation(0.f);
+		m_contextPanel->AddNode(m_contextContent);
+		popup->SetKeyCallback([this](InputEvent const& event) { HandleContextMenuKey(event); });
+		popup->SetClosedCallback([this]()
+		{
+			m_contextMenuOpen = false;
+			if (!HasFocus())
+			{
+				EndEditing(EditEndReason::FocusLost);
+			}
+		});
+	}
+	for (Node* child : m_contextContent->GetChildren())
+	{
+		static_cast<Control*>(child)->SetVisible(false);
+		child->QueueFree();
+	}
+		bool const clipboard = g_engine != nullptr && g_engine->m_windowSystem != nullptr;
+	std::vector<MenuBar::MenuItem> items = {
+		{ "Undo", [this]() { Undo(); }, "Ctrl+Z" },
+		{ "Redo", [this]() { Redo(); }, "Ctrl+Shift+Z" },
+		{ "Cut", [this]() { CutText(); }, "Ctrl+X" },
+		{ "Copy", [this]() { CopyText(); }, "Ctrl+C" },
+		{ "Paste", [this]() { PasteText(); }, "Ctrl+V" },
+		{ "Select All", [this]() { SelectAll(); }, "Ctrl+A" }
+	};
+	items[0].m_enabled = m_editable && HasUndo();
+	items[1].m_enabled = m_editable && HasRedo();
+	items[2].m_enabled = m_editable && HasSelection() && clipboard;
+	items[3].m_enabled = HasSelection() && clipboard;
+	items[4].m_enabled = m_editable && clipboard
+		&& !FilterText(g_engine->m_windowSystem->GetClipboardText()).IsEmpty();
+	items[5].m_enabled = !m_text.IsEmpty();
+	m_contextButtons = MenuBar::CreatePopupItems(m_contextContent, this, items, [this]() { CloseContextMenu(); });
+	for (Button* button : m_contextButtons)
+	{
+		button->SetFocusMode(FocusMode::All);
+	}
+	m_contextActive = -1;
+	m_contextMenuOpen = true;
+	ObjectID const id = GetObjectID();
+	popup->Open(this);
+	if (ObjectDatabase::GetInstance<LineEdit>(id) != this || !popup->IsVisible())
+	{
+		return;
+	}
+	GetSceneTree()->FlushContainerUpdate();
+	Vector2 const bounds(GetViewport()->GetOutputResolution());
+	Vector2 size = m_contextPanel->GetCombinedMinimumSize();
+	size.x = std::max(size.x, static_cast<float>(GetThemeConstant("popup_minimum_width", "MenuBar")));
+	m_contextPanel->UpdateSize(size);
+	m_contextPanel->SetPosition(Vector2(
+		std::clamp(position.x, 0.f, std::max(0.f, bounds.x - size.x)),
+		std::clamp(position.y, 0.f, std::max(0.f, bounds.y - size.y))));
+	GetSceneTree()->FlushContainerUpdate();
+	MenuBar::LayoutPopupItems(m_contextButtons);
+}
+
+void LineEdit::HandleContextMenuKey(InputEvent const& event)
+{
+	if (event.m_type != InputEventType::Key || !event.m_pressed)
+	{
+		return;
+	}
+	Control* focus = GetViewport()->GetGuiFocus();
+	for (int index = 0; index < static_cast<int>(m_contextButtons.size()); ++index)
+	{
+		if (m_contextButtons[index] == focus)
+		{
+			m_contextActive = index;
+			break;
+		}
+	}
+	if (event.m_keyCode == GLFW_KEY_ESCAPE)
+	{
+		CloseContextMenu();
+	}
+	else if (event.m_keyCode == GLFW_KEY_UP || event.m_keyCode == GLFW_KEY_DOWN)
+	{
+		int const count = static_cast<int>(m_contextButtons.size());
+		for (int step = 0; step < count; ++step)
+		{
+			m_contextActive = (m_contextActive + (event.m_keyCode == GLFW_KEY_DOWN ? 1 : count - 1)) % count;
+			if (!m_contextButtons[m_contextActive]->IsDisabled())
+			{
+				break;
+			}
+		}
+		for (int index = 0; index < count; ++index)
+		{
+			if (index == m_contextActive && !m_contextButtons[index]->IsDisabled())
+			{
+				m_contextButtons[index]->GrabFocus();
+			}
+		}
+	}
+	else if ((event.m_keyCode == GLFW_KEY_ENTER || event.m_keyCode == GLFW_KEY_KP_ENTER) && m_contextActive >= 0)
+	{
+		Button* button = m_contextButtons[m_contextActive];
+		if (!button->IsDisabled())
+		{
+			button->GuiInput(event);
+			InputEvent release = event;
+			release.m_pressed = false;
+			button->GuiInput(release);
+		}
+	}
+}
+
 bool LineEdit::GuiInput(InputEvent const& event)
 {
 	if (m_disabled)
@@ -562,6 +763,15 @@ bool LineEdit::GuiInput(InputEvent const& event)
 	switch (event.m_type)
 	{
 	case InputEventType::MouseButton:
+		if (event.m_mouseButton == GLFW_MOUSE_BUTTON_RIGHT && event.m_pressed)
+		{
+			if (!HasSelection())
+			{
+				MoveCursor(GetColumnAtPosition(event.m_position.x), false);
+			}
+			OpenContextMenu(GetGlobalPosition() + event.m_position);
+			return true;
+		}
 		if (event.m_mouseButton != GLFW_MOUSE_BUTTON_LEFT)
 		{
 			break;
@@ -569,7 +779,29 @@ bool LineEdit::GuiInput(InputEvent const& event)
 
 		if (event.m_pressed)
 		{
-			MoveCursor(GetColumnAtPosition(event.m_position.x), (event.m_modifiers & GLFW_MOD_SHIFT) != 0);
+			double const now = glfwGetTime();
+			Vector2 const distance = event.m_position - m_lastClickPosition;
+			m_clickCount = now - m_lastClickTime < 0.35 && distance.GetLengthSquared() < 25.f
+				? m_clickCount % 3 + 1 : 1;
+			m_lastClickTime = now;
+			m_lastClickPosition = event.m_position;
+			int const column = GetColumnAtPosition(event.m_position.x);
+			if ((event.m_modifiers & GLFW_MOD_SHIFT) != 0)
+			{
+				MoveCursor(column, true);
+			}
+			else if (m_clickCount == 2)
+			{
+				SelectWord(column);
+			}
+			else if (m_clickCount == 3)
+			{
+				SelectAll();
+			}
+			else
+			{
+				MoveCursor(column, false);
+			}
 			m_selecting = true;
 		}
 		else
@@ -631,6 +863,25 @@ bool LineEdit::GuiInput(InputEvent const& event)
 			if ((event.m_modifiers & GLFW_MOD_CONTROL) != 0
 				&& (event.m_modifiers & (GLFW_MOD_ALT | GLFW_MOD_SUPER)) == 0)
 			{
+				if (event.m_keyCode == GLFW_KEY_LEFT || event.m_keyCode == GLFW_KEY_RIGHT)
+				{
+					bool const right = event.m_keyCode == GLFW_KEY_RIGHT;
+					MoveCursor(HasSelection() && !shift ? (right ? GetSelectionToColumn() : GetSelectionFromColumn())
+						: GetWordColumn(m_cursorColumn, right), shift);
+					return true;
+				}
+				if (event.m_keyCode == GLFW_KEY_BACKSPACE || event.m_keyCode == GLFW_KEY_DELETE)
+				{
+					if (m_editable)
+					{
+						if (!HasSelection())
+						{
+							m_selectionAnchor = GetWordColumn(m_cursorColumn, event.m_keyCode == GLFW_KEY_DELETE);
+						}
+						ReplaceSelection(String());
+					}
+					return true;
+				}
 				if (event.m_keyCode == GLFW_KEY_Z)
 				{
 					if (shift)
@@ -873,6 +1124,10 @@ void LineEdit::OnNotification(int notification)
 		break;
 	case Notification_FocusExit:
 		SetProcess(false);
+		if (m_contextMenuOpen)
+		{
+			break;
+		}
 		Deselect();
 		m_selecting = false;
 		EndEditing(EditEndReason::FocusLost);
@@ -880,6 +1135,11 @@ void LineEdit::OnNotification(int notification)
 	case Notification_GuiInputCancelled:
 	case Notification_ExitTree:
 	case Notification_PreDelete:
+		if (notification == Notification_GuiInputCancelled && m_contextMenuOpen)
+		{
+			break;
+		}
+		CloseContextMenu(false);
 		if (notification != Notification_GuiInputCancelled)
 		{
 			SetProcess(false);
@@ -893,6 +1153,7 @@ void LineEdit::OnNotification(int notification)
 		QueueRedraw();
 		if (!IsVisibleInHierarchy())
 		{
+			CloseContextMenu(false);
 			EndEditing();
 		}
 

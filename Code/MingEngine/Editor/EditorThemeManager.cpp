@@ -15,7 +15,7 @@
 
 Ref<Theme> EditorThemeManager::CreateTheme()
 {
-	constexpr int   controlHeight        = 30;
+	constexpr int   controlHeight        = 24;
 	constexpr int   iconSize             = 20;
 	constexpr int   compactSpacing       = 5;
 	constexpr int   iconSeparation       = 8;
@@ -52,7 +52,7 @@ Ref<Theme> EditorThemeManager::CreateTheme()
 	};
 
 	theme->SetDefaultFont(FontResource::CreateDefault(true));
-	theme->SetDefaultFontSize(15);
+	theme->SetDefaultFontSize(14);
 	theme->SetColor("font_color", "Control", text);
 	// StyleBox margins inset contents; container separation only spaces siblings.
 	// e.g. A PanelContainer already reserves its StyleBox padding around a VBoxContainer.
@@ -142,6 +142,9 @@ Ref<Theme> EditorThemeManager::CreateTheme()
 	theme->SetStyleBox("pressed", "EditorPropertyButton", box(Color::Transparent, Color::Transparent, 0.f, 4.f, 2.5f));
 	theme->SetStyleBox("hover_pressed", "EditorPropertyButton", box(elevated, Color::Transparent, 0.f, 4.f, 2.5f));
 	theme->SetColor("font_pressed_color", "EditorPropertyButton", text);
+	theme->SetColor("font_hover_pressed_color", "EditorPropertyButton", text);
+	theme->SetColor("checkbox_checked_color", "EditorPropertyButton", accent);
+	theme->SetColor("checkbox_unchecked_color", "EditorPropertyButton", strong);
 	theme->SetColor("font_hover_color", "Button", text);
 	theme->SetColor("font_pressed_color", "Button", accent);
 	theme->SetColor("font_hover_pressed_color", "Button", accent);
@@ -259,6 +262,10 @@ Ref<Theme> EditorThemeManager::CreateTheme()
 	theme->SetStyleBox("panel", "EditorInspectorClassHeader", box(elevated, Color::Transparent, 0.f, 5.f, 5.f));
 	theme->SetTypeVariation("EditorResourceCollapsed", "PanelContainer");
 	theme->SetStyleBox("panel", "EditorResourceCollapsed", box(Color::Transparent, Color::Transparent, 0.f, 0.f, 0.f));
+	theme->SetTypeVariation("EditorResourceValue", "EditorPropertyValue");
+	auto resourceValue = box(field, Color::Transparent, 0.f, 0.f, 0.f);
+	resourceValue->SetCornerRadius(ThemeStyleBox::Corner::TopRight, ThemeRadii::Panel - 1.f);
+	theme->SetStyleBox("panel", "EditorResourceValue", resourceValue);
 	for (int level = 1; level <= 16; ++level)
 	{
 		float const accentHue = (accent.g - accent.b) / (accent.r - accent.b) / 6.f;
@@ -282,7 +289,8 @@ Ref<Theme> EditorThemeManager::CreateTheme()
 		frame->SetCornerRadiusAll(ThemeRadii::Panel);
 		theme->SetStyleBox("panel", "EditorResourceFrame" + suffix, frame);
 		theme->SetTypeVariation("EditorResourceHeader" + suffix, "PanelContainer");
-		auto header = box(blend(field, 0.28f), Color::Transparent, 0.f, 4.f, 2.5f);
+		auto header = box(blend(field, 0.28f), Color::Transparent, 0.f, 4.f, 0.f);
+		header->SetContentMargin(ThemeStyleBox::Side::Right, 0.f);
 		header->SetCornerRadiusAll(ThemeRadii::Panel - 1.f);
 		header->SetCornerRadius(ThemeStyleBox::Corner::BottomLeft, 0.f);
 		header->SetCornerRadius(ThemeStyleBox::Corner::BottomRight, 0.f);
@@ -297,7 +305,8 @@ Ref<Theme> EditorThemeManager::CreateTheme()
 		for (char const* state : { "normal", "hover", "pressed", "hover_pressed" })
 		{
 			theme->SetStyleBox(state, "EditorResourceExpanded" + suffix,
-				box(blend(field, std::string(state) == "normal" ? 0.18f : 0.28f), Color::Transparent, 0.f, 4.f, 2.5f));
+				box(std::string(state).find("hover") != std::string::npos ? blend(field, 0.12f) : Color::Transparent,
+					Color::Transparent, 0.f, 4.f, 2.5f));
 		}
 	}
 	theme->SetFontSize("font_size", "EditorInspectorClassLabel", 15);

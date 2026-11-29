@@ -66,6 +66,135 @@ void Frame(Engine& engine)
 	engine.EndFrame();
 }
 
+void VerifyEditingAndSelection(Viewport* viewport, Tree* tree, LineEdit* edit)
+{
+	edit->SetText("one two");
+	edit->GrabFocus();
+	InputEvent key;
+	key.m_type = InputEventType::Key;
+	key.m_pressed = true;
+	key.m_modifiers = GLFW_MOD_CONTROL;
+	key.m_keyCode = GLFW_KEY_RIGHT;
+	Check(viewport->ProcessInputEvent(key) && edit->GetCursorColumn() == 3, "ctrl right moves to the word end");
+	key.m_modifiers |= GLFW_MOD_SHIFT;
+	viewport->ProcessInputEvent(key);
+	Check(edit->GetSelectedText() == String(" two"), "ctrl shift extends selection by one word");
+	key.m_keyCode = GLFW_KEY_LEFT;
+	viewport->ProcessInputEvent(key);
+	Check(edit->GetSelectedText() == String(" "), "reverse word selection keeps its anchor");
+	edit->SetCursorColumn(7);
+	key.m_modifiers = GLFW_MOD_SHIFT;
+	viewport->ProcessInputEvent(key);
+	Check(edit->GetSelectedText() == String("o"), "shift left selects one character");
+	edit->SetCursorColumn(7);
+	key.m_modifiers = GLFW_MOD_CONTROL;
+	key.m_keyCode = GLFW_KEY_BACKSPACE;
+	viewport->ProcessInputEvent(key);
+	Check(edit->GetText() == String("one "), "ctrl backspace deletes the previous word");
+	edit->SetText("one two");
+	key.m_keyCode = GLFW_KEY_DELETE;
+	viewport->ProcessInputEvent(key);
+	Check(edit->GetText() == String(" two"), "ctrl delete deletes the next word");
+	edit->SetEditable(false);
+	viewport->ProcessInputEvent(key);
+	Check(edit->GetText() == String(" two"), "read only fields reject word deletion");
+	edit->SetEditable(true);
+	for (String const& text : { String("res://folder/file_name.tres"), String(U"\u4e2d\u6587 \u6d4b\u8bd5"), String(U"a\U0001f600b"), String("   "), String("") })
+	{
+		edit->SetText(text);
+		int previous = -1;
+		key.m_keyCode = GLFW_KEY_RIGHT;
+		for (uint32_t step = 0; step <= text.Length() && edit->GetCursorColumn() < static_cast<int>(text.Length()); ++step)
+		{
+			viewport->ProcessInputEvent(key);
+			Check(edit->GetCursorColumn() > previous && edit->GetCursorColumn() <= static_cast<int>(text.Length()),
+				"unicode and path word movement makes bounded progress");
+			previous = edit->GetCursorColumn();
+		}
+		Check(edit->GetCursorColumn() == static_cast<int>(text.Length()), "word movement reaches the text end");
+	}
+	edit->SetText("one two");
+	InputEvent click;
+	click.m_type = InputEventType::MouseButton;
+	click.m_mouseButton = GLFW_MOUSE_BUTTON_LEFT;
+	click.m_position = Vector2(edit->GetContentRect().m_mins.x + 1.f, 10.f);
+	for (int count = 0; count < 3; ++count)
+	{
+		click.m_pressed = true;
+		edit->GuiInput(click);
+		click.m_pressed = false;
+		edit->GuiInput(click);
+		if (count == 1)
+		{
+			Check(edit->GetSelectedText() == String("one"), "double click selects a word without trailing spaces");
+		}
+	}
+	Check(edit->GetSelectedText() == String("one two"), "triple click selects the whole line");
+	edit->Select(0, 3);
+	InputEvent right;
+	right.m_type = InputEventType::MouseButton;
+	right.m_pressed = true;
+	right.m_mouseButton = GLFW_MOUSE_BUTTON_RIGHT;
+	right.m_position = Vector2(10.f, 10.f);
+	edit->GuiInput(right);
+	Check(viewport->GetGuiPopup() != nullptr && edit->GetSelectedText() == String("one"),
+		"opening a text menu preserves the selection");
+	key.m_keyCode = GLFW_KEY_ESCAPE;
+	key.m_modifiers = 0;
+	viewport->ProcessInputEvent(key);
+	Check(viewport->GetGuiPopup() == nullptr && viewport->GetGuiFocus() == edit && edit->HasSelection(),
+		"closing the text menu restores focus and selection");
+	edit->GuiInput(right);
+	key.m_keyCode = GLFW_KEY_DOWN;
+	viewport->ProcessInputEvent(key);
+	viewport->ProcessInputEvent(key);
+	key.m_keyCode = GLFW_KEY_ENTER;
+	viewport->ProcessInputEvent(key);
+	Check(viewport->GetGuiPopup() == nullptr && g_engine->m_windowSystem->GetClipboardText() == String("one"),
+		"text menu supports keyboard activation");
+
+	tree->SetItems({ { 1, 0, "Root" }, { 2, 1, "First" }, { 3, 1, "Second" }, { 4, 1, "Third" }, { 5, 0, "Last" } });
+	tree->SetMultiSelect(true);
+	tree->GrabFocus();
+	auto select = [tree](uint64_t id, int modifiers)
+	{
+		InputEvent event;
+		event.m_type = InputEventType::MouseButton;
+		event.m_mouseButton = GLFW_MOUSE_BUTTON_LEFT;
+		event.m_pressed = true;
+		event.m_modifiers = modifiers;
+		event.m_position = Vector2(90.f, tree->GetItemRect(id).GetCenter().y);
+		tree->GuiInput(event);
+		event.m_pressed = false;
+		tree->GuiInput(event);
+	};
+	select(2, 0);
+	select(4, GLFW_MOD_SHIFT);
+	Check(tree->GetSelectedItems().size() == 3 && tree->IsSelected(3), "shift click selects a visible range");
+	select(3, GLFW_MOD_CONTROL);
+	Check(tree->GetSelectedItems().size() == 2 && !tree->IsSelected(3), "ctrl click toggles one item off");
+	select(5, GLFW_MOD_CONTROL);
+	select(2, GLFW_MOD_SHIFT);
+	Check(tree->GetSelectedItems().size() == 4 && tree->IsSelected(5), "reverse shift range uses the ctrl click anchor");
+	key.m_keyCode = GLFW_KEY_DOWN;
+	key.m_modifiers = GLFW_MOD_SHIFT;
+	viewport->ProcessInputEvent(key);
+	Check(tree->GetSelectedItems().size() == 3 && !tree->IsSelected(2), "shift arrows shrink a range from its fixed anchor");
+	key.m_keyCode = GLFW_KEY_A;
+	key.m_modifiers = GLFW_MOD_CONTROL;
+	viewport->ProcessInputEvent(key);
+	Check(tree->GetSelectedItems().size() == 5, "ctrl a selects visible items");
+	tree->SetCollapsed(1, true);
+	Check(tree->GetSelectedItems().size() == 2 && !tree->IsSelected(2), "collapsed descendants are removed from selection");
+	tree->SetItems({ { 1, 0, "Root" }, { 5, 0, "Renamed" } });
+	Check(tree->GetSelectedItems().size() == 2 && tree->IsSelected(5), "refresh retains selection by stable id");
+	tree->SetItems({ { 1, 0, "Root", false }, { 5, 0, "Renamed" } }, true);
+	Check(tree->GetSelectedItems().size() == 1 && tree->GetSelected() == 5, "filtering removes hidden selection and repairs the primary item");
+	tree->SetMultiSelect(false);
+	select(5, GLFW_MOD_CONTROL);
+	Check(tree->GetSelected() == 5, "single select mode keeps its original ctrl click behavior");
+}
+
 void Verify(Engine& engine, bool preview)
 {
 	auto* viewport = static_cast<Viewport*>(engine.m_sceneSystem->GetSceneTree()->GetRoot());
@@ -284,6 +413,10 @@ void Verify(Engine& engine, bool preview)
 			Frame(engine);
 		}
 	}
+	else
+	{
+		VerifyEditingAndSelection(viewport, tree, other);
+	}
 }
 
 void CaptureRenderedFrame(Engine& engine, std::string const& path)
@@ -387,6 +520,30 @@ void VerifyEditor(bool capture)
 		Check(expected != 0 && tree->GetSelected() == expected && Near(tree->GetScroll(), 0.f), "editor focus click preserves viewport and selects correct row");
 	};
 	checkTree(ui->GetFileTreeControl());
+	auto* fileTree = ui->GetFileTreeControl();
+	InputEvent selectAll;
+	selectAll.m_type = InputEventType::Key;
+	selectAll.m_keyCode = GLFW_KEY_A;
+	selectAll.m_modifiers = GLFW_MOD_CONTROL;
+	selectAll.m_pressed = true;
+	viewport->ProcessInputEvent(selectAll);
+	size_t const selectedCount = fileTree->GetSelectedItems().size();
+	Check(selectedCount > 1, "filesystem enables multi selection");
+	frames();
+	Check(fileTree->GetSelectedItems().size() == selectedCount, "filesystem refresh does not collapse the selection");
+	InputEvent contextClick;
+	contextClick.m_type = InputEventType::MouseButton;
+	contextClick.m_mouseButton = GLFW_MOUSE_BUTTON_RIGHT;
+	contextClick.m_pressed = true;
+	contextClick.m_position = fileTree->GetGlobalPosition() + Vector2(90.f, fileTree->GetItemRect(fileTree->GetSelected()).GetCenter().y);
+	viewport->ProcessInputEvent(contextClick);
+	Check(fileTree->GetSelectedItems().size() == selectedCount && viewport->GetGuiPopup() != nullptr,
+		"filesystem right click preserves the selected set");
+	InputEvent closeMenu;
+	closeMenu.m_type = InputEventType::Key;
+	closeMenu.m_keyCode = GLFW_KEY_ESCAPE;
+	closeMenu.m_pressed = true;
+	viewport->ProcessInputEvent(closeMenu);
 	checkTree(ui->GetSceneTreeControl());
 	if (capture)
 	{

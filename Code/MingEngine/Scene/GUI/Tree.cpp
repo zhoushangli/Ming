@@ -262,7 +262,7 @@ void Tree::UpdateRowLayout()
 		label->SetFontSize(m_themeCache.font_size);
 		label->SetFontColor(
 			item.m_dimmed ? m_themeCache.guide_color
-						  : (item.m_ID == m_selected ? m_themeCache.font_selected_color : m_themeCache.font_color));
+						  : (IsSelected(item.m_ID) ? m_themeCache.font_selected_color : m_themeCache.font_color));
 		label->SetClipText(m_clipText);
 		width = std::max(
 			width,
@@ -343,7 +343,10 @@ void Tree::SetItems(std::vector<Item> items, bool filtering)
 
 	if (existing.count(m_selected) == 0)
 	{
-		m_selected = 0;
+		if (!m_multiSelect)
+		{
+			m_selected = 0;
+		}
 	}
 
 	RebuildRows();
@@ -401,6 +404,7 @@ void Tree::RebuildRows()
 	}
 
 	m_updatingRowLayout = false;
+	PruneSelection();
 	UpdateRowLayout();
 	PropagateMinimumSizeChanged();
 	QueueRedraw();
@@ -428,13 +432,19 @@ void Tree::SetCollapsed(uint64_t id, bool collapsed)
 
 void Tree::Select(uint64_t id, bool notify)
 {
-	if (m_selected == id)
+	if (m_selected == id && (!m_multiSelect || m_selectedItems.size() == (id == 0 ? 0 : 1)))
 	{
 		return;
 	}
 
 	m_edit->EndEditing(LineEdit::EditEndReason::FocusLost);
 	m_selected = id;
+	m_selectionAnchor = id;
+	m_selectedItems.clear();
+	if (id != 0)
+	{
+		m_selectedItems.insert(id);
+	}
 	if (!m_filtering)
 	{
 		uint64_t parent = id;
@@ -457,10 +467,151 @@ void Tree::Select(uint64_t id, bool notify)
 	UpdateRowLayout();
 	EnsureSelectedVisible();
 	QueueRedraw();
-	if (notify && m_selectedCallback)
+	if (notify)
 	{
-		m_selectedCallback(id);
+		NotifySelectionChanged();
 	}
+}
+
+void Tree::SetMultiSelect(bool enabled)
+{
+	if (m_multiSelect == enabled)
+	{
+		return;
+	}
+	m_multiSelect = enabled;
+	m_selectedItems.clear();
+	if (m_selected != 0)
+	{
+		m_selectedItems.insert(m_selected);
+	}
+	m_selectionAnchor = m_selected;
+	UpdateRowLayout();
+}
+
+void Tree::NotifySelectionChanged()
+{
+	auto selected = m_selectedCallback;
+	auto changed = m_selectionChangedCallback;
+	ObjectID const id = GetObjectID();
+	if (selected)
+	{
+		selected(m_selected);
+	}
+	if (changed && ObjectDatabase::GetInstance<Tree>(id) == this)
+	{
+		changed();
+	}
+}
+
+void Tree::PruneSelection()
+{
+	if (!m_multiSelect)
+	{
+		return;
+	}
+	std::unordered_set<uint64_t> visible;
+	for (size_t index : m_rows)
+	{
+		visible.insert(m_items[index].m_ID);
+	}
+	bool changed = false;
+	for (auto it = m_selectedItems.begin(); it != m_selectedItems.end();)
+	{
+		if (visible.count(*it) == 0)
+		{
+			it = m_selectedItems.erase(it);
+			changed = true;
+		}
+		else
+		{
+			++it;
+		}
+	}
+	if (m_selectedItems.count(m_selected) == 0)
+	{
+		uint64_t next = 0;
+		for (size_t index : m_rows)
+		{
+			if (m_selectedItems.count(m_items[index].m_ID) != 0)
+			{
+				next = m_items[index].m_ID;
+				break;
+			}
+		}
+		changed = changed || next != m_selected;
+		m_selected = next;
+	}
+	if (visible.count(m_selectionAnchor) == 0)
+	{
+		m_selectionAnchor = m_selected;
+	}
+	if (changed)
+	{
+		NotifySelectionChanged();
+	}
+}
+
+void Tree::SelectInput(uint64_t id, bool shift, bool control)
+{
+	if (!m_multiSelect || id == 0 || (!shift && !control))
+	{
+		Select(id, true);
+		return;
+	}
+	m_edit->EndEditing(LineEdit::EditEndReason::FocusLost);
+	if (shift && m_selectionAnchor != 0)
+	{
+		int from = -1;
+		int to = -1;
+		for (int row = 0; row < static_cast<int>(m_rows.size()); ++row)
+		{
+			uint64_t const current = m_items[m_rows[row]].m_ID;
+			if (current == m_selectionAnchor)
+			{
+				from = row;
+			}
+			if (current == id)
+			{
+				to = row;
+			}
+		}
+		if (from < 0 || to < 0)
+		{
+			Select(id, true);
+			return;
+		}
+		m_selectedItems.clear();
+		for (int row = std::min(from, to); row <= std::max(from, to); ++row)
+		{
+			m_selectedItems.insert(m_items[m_rows[row]].m_ID);
+		}
+		m_selected = id;
+	}
+	else
+	{
+		m_selectionAnchor = id;
+		if (control && m_selectedItems.erase(id) != 0)
+		{
+			m_selected = 0;
+			for (size_t index : m_rows)
+			{
+				if (m_selectedItems.count(m_items[index].m_ID) != 0)
+				{
+					m_selected = m_items[index].m_ID;
+					break;
+				}
+			}
+		}
+		else
+		{
+			m_selectedItems.insert(id);
+			m_selected = id;
+		}
+	}
+	UpdateRowLayout();
+	EnsureSelectedVisible();
+	NotifySelectionChanged();
 }
 
 void Tree::EnsureSelectedVisible()
@@ -486,6 +637,10 @@ void Tree::EnsureSelectedVisible()
 
 void Tree::EditSelected()
 {
+	if (m_multiSelect && m_selectedItems.size() != 1)
+	{
+		return;
+	}
 	EnsureSelectedVisible();
 	for (size_t row = 0; row < m_rows.size(); ++row)
 	{
@@ -521,6 +676,13 @@ bool Tree::GuiInput(InputEvent const& event)
 	{
 	case InputEventType::MouseButton:
 	{
+		if (event.m_mouseButton == GLFW_MOUSE_BUTTON_LEFT && !event.m_pressed && m_pendingSelection != 0)
+		{
+			uint64_t const pending = m_pendingSelection;
+			m_pendingSelection = 0;
+			Select(pending, true);
+			return true;
+		}
 		if (event.m_mouseButton != 0 || !event.m_pressed)
 		{
 			break;
@@ -529,7 +691,11 @@ bool Tree::GuiInput(InputEvent const& event)
 		int const row = GetRowAtPosition(event.m_position);
 		if (row < 0)
 		{
-			Select(0, true);
+			m_pendingSelection = 0;
+			if ((event.m_modifiers & (GLFW_MOD_SHIFT | GLFW_MOD_CONTROL)) == 0)
+			{
+				Select(0, true);
+			}
 			return true;
 		}
 
@@ -546,7 +712,17 @@ bool Tree::GuiInput(InputEvent const& event)
 			}
 		}
 
-		Select(id, true);
+		bool const shift = (event.m_modifiers & GLFW_MOD_SHIFT) != 0;
+		bool const control = (event.m_modifiers & GLFW_MOD_CONTROL) != 0;
+		m_pendingSelection = 0;
+		if (m_multiSelect && !shift && !control && m_selectedItems.size() > 1 && IsSelected(id))
+		{
+			m_pendingSelection = id;
+		}
+		else
+		{
+			SelectInput(id, shift, control);
+		}
 		float const foldEnd =
 			GetRowTextX(row)
 			- (m_items[m_rows[row]].m_icon.IsValid() ? m_themeCache.icon_size + m_themeCache.icon_separation : 0);
@@ -557,7 +733,8 @@ bool Tree::GuiInput(InputEvent const& event)
 		else
 		{
 			double const now = glfwGetTime();
-			if (m_lastClicked == id && now - m_lastClickTime < 0.35 && m_activatedCallback)
+			if (!shift && !control && (!m_multiSelect || m_selectedItems.size() == 1)
+				&& m_lastClicked == id && now - m_lastClickTime < 0.35 && m_activatedCallback)
 			{
 				m_activatedCallback(id);
 			}
@@ -594,10 +771,33 @@ bool Tree::GuiInput(InputEvent const& event)
 				return m_items[index].m_ID == m_selected;
 			});
 		int row = it == m_rows.end() ? -1 : static_cast<int>(it - m_rows.begin());
-		if ((event.m_keyCode == GLFW_KEY_UP || event.m_keyCode == GLFW_KEY_DOWN) && !m_rows.empty())
+		bool const shift = (event.m_modifiers & GLFW_MOD_SHIFT) != 0;
+		if (m_multiSelect && event.m_keyCode == GLFW_KEY_A && (event.m_modifiers & GLFW_MOD_CONTROL) != 0)
 		{
-			row = std::clamp(row + (event.m_keyCode == GLFW_KEY_UP ? -1 : 1), 0, static_cast<int>(m_rows.size()) - 1);
-			Select(m_items[m_rows[row]].m_ID, true);
+			for (size_t index : m_rows)
+			{
+				m_selectedItems.insert(m_items[index].m_ID);
+			}
+			if (m_selected == 0 && !m_rows.empty())
+			{
+				m_selected = m_items[m_rows.front()].m_ID;
+				m_selectionAnchor = m_selected;
+			}
+			UpdateRowLayout();
+			NotifySelectionChanged();
+			return true;
+		}
+		if ((event.m_keyCode == GLFW_KEY_UP || event.m_keyCode == GLFW_KEY_DOWN
+			|| event.m_keyCode == GLFW_KEY_HOME || event.m_keyCode == GLFW_KEY_END
+			|| event.m_keyCode == GLFW_KEY_PAGE_UP || event.m_keyCode == GLFW_KEY_PAGE_DOWN) && !m_rows.empty())
+		{
+			int const page = std::max(1, static_cast<int>(m_pageSize.y / GetRowHeight()));
+			int const last = static_cast<int>(m_rows.size()) - 1;
+			int const delta = event.m_keyCode == GLFW_KEY_UP ? -1 : event.m_keyCode == GLFW_KEY_DOWN ? 1
+				: event.m_keyCode == GLFW_KEY_PAGE_UP ? -page : page;
+			row = event.m_keyCode == GLFW_KEY_HOME ? 0 : event.m_keyCode == GLFW_KEY_END ? last
+				: std::clamp(row + delta, 0, last);
+			SelectInput(m_items[m_rows[row]].m_ID, shift, false);
 			return true;
 		}
 
@@ -636,7 +836,8 @@ bool Tree::GuiInput(InputEvent const& event)
 		{
 			EditSelected();
 		}
-		else if (event.m_keyCode == GLFW_KEY_ENTER && m_activatedCallback)
+		else if (event.m_keyCode == GLFW_KEY_ENTER && m_activatedCallback
+			&& (!m_multiSelect || m_selectedItems.size() == 1))
 		{
 			m_activatedCallback(item.m_ID);
 		}
@@ -660,6 +861,10 @@ uint64_t Tree::GetItemAtPosition(Vector2 const& position) const
 
 bool Tree::GetDragData(Vector2 const& position, GuiDragData& data)
 {
+	if (m_multiSelect && m_selectedItems.size() != 1)
+	{
+		return false;
+	}
 	uint64_t const id = GetItemAtPosition(position);
 	if (id == 0 || m_editing != 0)
 	{
@@ -746,6 +951,7 @@ void Tree::OnNotification(int notification)
 	case Notification_GuiInputCancelled:
 	case Notification_ExitTree:
 		m_dragAxis = -1;
+		m_pendingSelection = 0;
 		[[fallthrough]];
 	case Notification_MouseExit:
 		m_hoverAxis = -1;
@@ -761,7 +967,7 @@ void Tree::OnNotification(int notification)
 		for (size_t row = 0; row < m_rows.size(); ++row)
 		{
 			uint64_t const id = m_items[m_rows[row]].m_ID;
-			if (id == m_selected)
+			if (IsSelected(id))
 			{
 				DrawThemeStyleBox(m_themeCache.selected, ClipItemRect(GetRowRect(row)));
 			}

@@ -32,6 +32,7 @@
 #include "MingEngine/Scene/GUI/ColorPickerButton.hpp"
 #include "MingEngine/Scene/GUI/SpinBox.hpp"
 #include "MingEngine/Scene/GUI/SplitContainer.hpp"
+#include "MingEngine/Scene/GUI/ScrollContainer.hpp"
 #include "MingEngine/Scene/Resource/TextureResource.hpp"
 #include "MingEngine/Scene/Resource/ShaderMaterial.hpp"
 #include "MingEngine/Scene/GUI/TextureRect.hpp"
@@ -1424,9 +1425,19 @@ void NestedInspector(bool preview)
 		&& shared->GetMaterialOverride() == mesh->GetMaterialOverride(), "nested edit changes shared resource instance");
 	Check(editor->GetChecker()->IsResourceDirty(path), "nested resource edit marks actual resource dirty");
 	auto* visible = FindControl<Button>(FindNamed(FindNamed(root, "visible"), "PropertyValueArea"));
+	Check(visible != nullptr && visible->GetText() == "On" && visible->IsPressed() && visible->GetIcon().IsValid(),
+		"true bool displays a checked icon with fixed On text");
+	auto checkedIcon = visible->GetIcon();
+	auto boolSize = visible->GetInternalMinimumSize();
 	PressNestedControl(visible);
 	Check(!mesh->IsVisible(), "top-level property edits alongside nested resource");
+	Check(visible->GetText() == "On" && !visible->IsPressed() && visible->GetIcon().IsValid()
+		&& visible->GetIcon() != checkedIcon && visible->GetInternalMinimumSize() == boolSize,
+		"false bool changes its icon without changing its text or minimum size");
 	Check(editor->GetUndoRedo().Undo(history) && mesh->IsVisible(), "undo reverses most recent top-level edit");
+	app.RunFrame();
+	Check(visible->GetText() == "On" && visible->IsPressed() && visible->GetIcon() == checkedIcon,
+		"bool undo restores the checked presentation");
 	Check(editor->GetUndoRedo().Undo(history) && material->GetShaderParameter("opacity") == Variant(0.8f), "next undo reverses nested edit in same history");
 	Check(editor->GetUndoRedo().Redo(history) && material->GetShaderParameter("opacity") == Variant(0.4f), "nested redo restores value");
 	app.RunFrame();
@@ -1517,6 +1528,8 @@ void NestedInspector(bool preview)
 
 	auto evidence = directory / "Evidence";
 	std::filesystem::create_directories(evidence);
+	auto boolEvidence = directory.parent_path() / "BoolInspectorEvidence";
+	std::filesystem::create_directories(boolEvidence);
 	for (float scale : { 1.f, 1.25f })
 	{
 		ThemeDatabase::SetThemeContext(editor->m_editorUI->GetRootControl(),
@@ -1540,6 +1553,26 @@ void NestedInspector(bool preview)
 			Check(std::abs(frame->GetThemeStyleBox("panel")->GetCornerRadius(ThemeStyleBox::Corner::TopLeft) - 6.f * scale) < 0.1f,
 				"resource outer frame has scaled panel corners");
 			CaptureMaterialFrame(*app.GetEngine(), (evidence / (std::to_string(scale) + "-" + std::to_string(ratio) + ".ppm")).string());
+			visible = FindControl<Button>(FindNamed(FindNamed(root, "visible"), "PropertyValueArea"));
+			auto* inspectorScroll = dynamic_cast<ScrollContainer*>(root->GetParent()->GetParent());
+			Check(inspectorScroll != nullptr, "bool evidence uses the Inspector scroll container");
+			auto const previousScroll = inspectorScroll->GetScroll();
+			inspectorScroll->EnsureControlVisible(visible);
+			app.RunFrame();
+			auto const boolFrame = std::to_string(scale) + "-" + std::to_string(ratio);
+			CaptureMaterialFrame(*app.GetEngine(), (boolEvidence / (boolFrame + "-checked.ppm")).string());
+			visible->SetDisabled(true);
+			PressNestedControl(visible);
+			Check(mesh->IsVisible(), "disabled bool rejects toggling");
+			app.RunFrame();
+			CaptureMaterialFrame(*app.GetEngine(), (boolEvidence / (boolFrame + "-disabled.ppm")).string());
+			visible->SetDisabled(false);
+			PressNestedControl(visible);
+			app.RunFrame();
+			CaptureMaterialFrame(*app.GetEngine(), (boolEvidence / (boolFrame + "-unchecked.ppm")).string());
+			PressNestedControl(visible);
+			inspectorScroll->SetScroll(previousScroll);
+			app.RunFrame();
 		}
 	}
 

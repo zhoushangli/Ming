@@ -1,6 +1,6 @@
 # Ming 编辑器图标
 
-这里保存 Ming 编辑器图标的 SVG 源文件、`manifest.json` 清单，以及生成器依赖的两个品牌图片。恢复的 254 个 SVG 来自删除提交 `48113805` 的父提交中 `EditorStyleTest/warm-carbon/icons` 的最后版本。另外为现有 `Dropdown.png` 补回了像素效果一致的 `Dropdown.svg` 和清单条目，并新增 `StandardMaterial2D.svg`，当前共 256 个图标。
+这里保存 Ming 编辑器图标的 SVG 源文件、`manifest.json` 清单，以及生成器依赖的两个品牌图片。恢复的 254 个 SVG 来自删除提交 `48113805` 的父提交中 `EditorStyleTest/warm-carbon/icons` 的最后版本。另外为现有 `Dropdown.png` 补回了像素效果一致的 `Dropdown.svg` 和清单条目，并新增 `StandardMaterial2D.svg` 及 bool 字段的 `GuiUnchecked.svg` / `GuiChecked.svg`，当前共 258 个图标。
 
 ## 视觉特点
 
@@ -60,11 +60,11 @@ python Code/MingEngine/Editor/GenerateBuiltinIcons.py
 生成流程与产物：
 
 ```text
-EditorIcons/*.svg + manifest.json
+EditorAssets/Icons/*.svg + manifest.json
   → Code/MingEngine/Editor/Icons/*.png
   → Code/MingEngine/Editor/BuiltinIcons.hpp
 
-EditorIcons/assets/ming-glyph.png + ming-beam.png
+EditorAssets/TitleBackground/ming-glyph.png + ming-beam.png
   → Code/MingEngine/Editor/BuiltinBrand.hpp
 ```
 

@@ -156,6 +156,7 @@ void FileSystemPanel::OnInitialize()
 
 	m_empty      = EditorPopupUtils::AddLabel(layout, "Empty directory", "EditorStatusLabel");
 	m_tree = MemNew<Tree>();
+	m_tree->SetMultiSelect(true);
 	m_tree->SetVerticalSizeFlags(Control::Size_ExpandFill);
 	m_tree->SetClipText(true);
 	layout->AddNode(m_tree);
@@ -275,6 +276,10 @@ FileEntry const* FileSystemPanel::GetSelectedEntry() const
 
 void FileSystemPanel::OpenSelected()
 {
+	if (m_tree->GetSelectedItems().size() != 1)
+	{
+		return;
+	}
 	if (FileEntry const* entry = GetSelectedEntry())
 	{
 		if (entry->IsDirectory())
@@ -299,6 +304,10 @@ void FileSystemPanel::OpenSelected()
 
 void FileSystemPanel::DeleteSelected()
 {
+	if (m_tree->GetSelectedItems().size() != 1)
+	{
+		return;
+	}
 	if (FileEntry const* entry = GetSelectedEntry(); entry != nullptr && !entry->GetVirtualPath().IsRoot())
 	{
 		VirtualPath const path      = entry->GetVirtualPath();
@@ -332,7 +341,11 @@ bool FileSystemPanel::HandleTreeInput(InputEvent const& event)
 	case InputEventType::MouseButton:
 		if (event.m_pressed && event.m_mouseButton == GLFW_MOUSE_BUTTON_RIGHT)
 		{
-			m_tree->Select(m_tree->GetItemAtPosition(event.m_position), true);
+			uint64_t const item = m_tree->GetItemAtPosition(event.m_position);
+			if (!m_tree->IsSelected(item))
+			{
+				m_tree->Select(item, true);
+			}
 			ShowContextMenu(event.m_position + m_tree->GetGlobalPosition());
 			return true;
 		}
@@ -459,6 +472,13 @@ void FileSystemPanel::ShowContextMenu(Vector2 position)
 	}
 
 	actions.push_back({ "Refresh", []() { EditorNode::Get()->CheckProject(true); } });
+	if (m_tree->GetSelectedItems().size() > 1)
+	{
+		for (auto& action : actions)
+		{
+			action.m_enabled = action.m_text == String("Refresh");
+		}
+	}
 	m_context.m_editorUI->ShowMenu(m_tree, position, actions);
 }
 
@@ -529,6 +549,8 @@ void FileSystemPanel::NavigateTo(VirtualPath const& directory, bool addHistory)
 
 void FileSystemPanel::UpdateItems()
 {
+	uint64_t const previousSelection = m_tree->GetSelected();
+	VirtualPath const requestedSelection = m_selectedVirtualPath;
 	std::string const       filter = ToLower(m_filter->GetText().ToUtf8());
 	std::vector<Tree::Item> items;
 	m_fileItems.clear();
@@ -627,8 +649,12 @@ void FileSystemPanel::UpdateItems()
 	}
 
 	m_tree->SetItems(std::move(items), !filter.empty());
-	auto selected = m_fileKeys.find(m_selectedVirtualPath.GetString());
-	m_tree->Select(selected != m_fileKeys.end() ? selected->second : 0);
+	auto selected = m_fileKeys.find(requestedSelection.GetString());
+	uint64_t const requested = selected != m_fileKeys.end() ? selected->second : 0;
+	if (requested != previousSelection)
+	{
+		m_tree->Select(requested, true);
+	}
 }
 
 void FileSystemPanel::OpenInTerminal(std::filesystem::path const& path)

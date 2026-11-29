@@ -119,6 +119,10 @@ void InspectorPropertyResource::UpdateValue(Variant const& value)
 	std::string const suffix = std::to_string(std::min(m_inspector->GetDepth() + 1, 16));
 	m_frame->SetThemeTypeVariation(joined ? "EditorResourceFrame" + suffix : "EditorResourceCollapsed");
 	m_header->SetThemeTypeVariation(joined ? "EditorResourceHeader" + suffix : "EditorResourceCollapsed");
+	if (auto* valueArea = dynamic_cast<Control*>(m_fields->GetParent()))
+	{
+		valueArea->SetThemeTypeVariation(joined ? "EditorResourceValue" : "EditorPropertyValue");
+	}
 	m_root->SetSeparation(joined ? 0.f
 		: static_cast<float>(m_root->GetThemeConstant("status_spacing", "Editor")) * 0.25f);
 	m_resourceButton->SetThemeTypeVariation(expanded

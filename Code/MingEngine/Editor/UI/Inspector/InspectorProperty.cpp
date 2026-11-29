@@ -470,6 +470,8 @@ void InspectorProperty::BuildBool()
 	m_button = MemNew<Button>();
 	m_button->SetThemeTypeVariation("EditorPropertyButton");
 	m_button->SetToggleMode(true);
+	m_button->SetText("On");
+	m_button->SetHorizontalAlignment(HorizontalAlignment::Left);
 	m_button->SetToggledCallback(
 		[this](bool pressed)
 		{
@@ -877,7 +879,9 @@ void InspectorProperty::UpdateValue(Variant const& value)
 	if (m_info.m_type == Variant::Type::Bool && m_button != nullptr)
 	{
 		m_button->SetPressedNoSignal(value.As<bool>());
-		m_button->SetText(value.As<bool>() ? "On" : "Off");
+		m_button->SetIcon(EditorIcons::GetIconTexture(value.As<bool>() ? "GuiChecked" : "GuiUnchecked"));
+		m_button->SetIconTint(m_button->GetThemeColor(m_button->IsDisabled() ? "font_disabled_color"
+			: (value.As<bool>() ? "checkbox_checked_color" : "checkbox_unchecked_color")));
 	}
 
 	if (m_text != nullptr && !m_text->IsEditing())

@@ -8,6 +8,89 @@
 #include <map>
 #include <algorithm>
 #include <utility>
+#include <cwctype>
+
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <Windows.h>
+#include <usp10.h>
+#undef CreateFont
+#pragma comment(lib, "usp10.lib")
+
+std::vector<int> TextServer::GetWordBreaks(String const& text)
+{
+	std::wstring utf16;
+	std::vector<int> columns;
+	for (uint32_t column = 0; column < text.Length(); ++column)
+	{
+		char32_t const codepoint = text[column];
+		columns.push_back(static_cast<int>(column));
+		if (codepoint > 0xffff)
+		{
+			utf16.push_back(static_cast<wchar_t>(0xd800 + ((codepoint - 0x10000) >> 10)));
+			columns.push_back(-1);
+			utf16.push_back(static_cast<wchar_t>(0xdc00 + ((codepoint - 0x10000) & 0x3ff)));
+		}
+		else
+		{
+			utf16.push_back(static_cast<wchar_t>(codepoint));
+		}
+	}
+
+	std::vector<int> breaks = { 0 };
+	if (!utf16.empty())
+	{
+		int const length = static_cast<int>(utf16.size());
+		std::vector<SCRIPT_ITEM> items(length + 1);
+		std::vector<SCRIPT_LOGATTR> attributes(length);
+		int count = 0;
+		if (SUCCEEDED(ScriptItemize(utf16.data(), length, length + 1, nullptr, nullptr, items.data(), &count)))
+		{
+			for (int item = 0; item < count; ++item)
+			{
+				int const start = items[item].iCharPos;
+				int const end = items[item + 1].iCharPos;
+				if (FAILED(ScriptBreak(utf16.data() + start, end - start, &items[item].a, attributes.data() + start)))
+				{
+					continue;
+				}
+				for (int position = start; position < end; ++position)
+				{
+					if (columns[position] > 0 && attributes[position].fWordStop)
+					{
+						breaks.push_back(columns[position]);
+					}
+				}
+			}
+		}
+		breaks.push_back(static_cast<int>(text.Length()));
+	}
+	std::vector<int> words;
+	for (size_t index = 1; index < breaks.size(); ++index)
+	{
+		int start = breaks[index - 1];
+		int end = breaks[index];
+		auto whitespace = [&](int column)
+		{
+			return text[column] <= 0xffff && std::iswspace(static_cast<wint_t>(text[column])) != 0;
+		};
+		while (start < end && whitespace(start))
+		{
+			++start;
+		}
+		while (end > start && whitespace(end - 1))
+		{
+			--end;
+		}
+		if (start < end)
+		{
+			words.push_back(start);
+			words.push_back(end);
+		}
+	}
+	return words;
+}
 
 struct FontData
 {

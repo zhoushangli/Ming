@@ -1269,6 +1269,16 @@
   "tone": "tn",
   "abstract": false
  },
+ "GuiUnchecked": {
+  "family": "操作",
+  "tone": "tn",
+  "abstract": false
+ },
+ "GuiChecked": {
+  "family": "操作",
+  "tone": "tn",
+  "abstract": false
+ },
  "Check": {
   "family": "编辑器操作",
   "tone": "tn",

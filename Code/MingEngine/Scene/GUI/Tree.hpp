@@ -84,6 +84,8 @@ public:
 	int GetDropSectionAtPosition(Vector2 const& position) const;
 
 	uint64_t GetSelected() const { return m_selected; }
+	std::unordered_set<uint64_t> const& GetSelectedItems() const { return m_selectedItems; }
+	bool IsSelected(uint64_t id) const { return m_multiSelect ? m_selectedItems.count(id) != 0 : id != 0 && id == m_selected; }
 	uint64_t GetItemAtPosition(Vector2 const& position) const;
 	bool     IsCollapsed(uint64_t id) const { return m_collapsed.count(id) != 0; }
 	Vector2  GetInternalMinimumSize() const override;
@@ -113,6 +115,7 @@ public:
 	void SetCollapsed(uint64_t id, bool collapsed);
 
 	void SetSelectedCallback(std::function<void(uint64_t)> callback) { m_selectedCallback = std::move(callback); }
+	void SetSelectionChangedCallback(std::function<void()> callback) { m_selectionChangedCallback = std::move(callback); }
 	void SetActivatedCallback(std::function<void(uint64_t)> callback) { m_activatedCallback = std::move(callback); }
 	void SetRenamedCallback(std::function<void(uint64_t, String const&)> callback)
 	{
@@ -121,6 +124,7 @@ public:
 
 	void SetInputCallback(std::function<bool(InputEvent const&)> callback) { m_inputCallback = std::move(callback); }
 
+	void SetMultiSelect(bool enabled);
 	void Select(uint64_t id, bool notify = false);
 	void EditSelected();
 	void EnsureSelectedVisible();
@@ -157,6 +161,9 @@ private:
 
 	void RebuildRows();
 	void UpdateRowLayout();
+	void SelectInput(uint64_t id, bool shift, bool control);
+	void NotifySelectionChanged();
+	void PruneSelection();
 
 private:
 	std::vector<Item>                            m_items;
@@ -167,6 +174,10 @@ private:
 	ThemeCache                                   m_themeCache;
 	LineEdit*                                    m_edit              = nullptr;
 	uint64_t                                     m_selected          = 0;
+	std::unordered_set<uint64_t>                 m_selectedItems;
+	uint64_t                                     m_selectionAnchor   = 0;
+	uint64_t                                     m_pendingSelection  = 0;
+	bool                                         m_multiSelect       = false;
 	uint64_t                                     m_editing           = 0;
 	uint64_t                                     m_lastClicked       = 0;
 	int m_dropModeFlags = DROP_MODE_ON_ITEM;
@@ -191,6 +202,7 @@ private:
 	std::function<void(uint64_t, int)>           m_itemActionCallback;
 	std::function<bool(InputEvent const&)>       m_inputCallback;
 	std::function<void(uint64_t)>                m_selectedCallback;
+	std::function<void()>                        m_selectionChangedCallback;
 	std::function<void(uint64_t)>                m_activatedCallback;
 	std::function<void(uint64_t, String const&)> m_renamedCallback;
 };

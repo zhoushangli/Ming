@@ -6,6 +6,10 @@
 
 #include <functional>
 
+class Button;
+class PanelContainer;
+class VBoxContainer;
+
 class LineEdit : public Control
 {
 	MCLASS(LineEdit, Control);
@@ -140,6 +144,11 @@ private:
 
 	void MoveCursor(int column, bool select);
 	void ReplaceSelection(String const& text);
+	int GetWordColumn(int column, bool right) const;
+	void SelectWord(int column);
+	void OpenContextMenu(Vector2 const& position);
+	void CloseContextMenu(bool restoreFocus = true);
+	void HandleContextMenuKey(InputEvent const& event);
 
 	void UpdateTextLayout();
 	void EnsureCursorVisible();
@@ -167,6 +176,15 @@ private:
 	bool                                              m_caretVisible          = true;
 	float                                             m_caretBlinkTime        = 0.f;
 	uint64_t                                          m_editVersion           = 0;
+	double                                            m_lastClickTime         = -1.0;
+	Vector2                                           m_lastClickPosition     = Vector2::Zero;
+	int                                               m_clickCount            = 0;
+	ObjectID                                          m_contextMenuID         = ObjectID::Invalid;
+	PanelContainer*                                   m_contextPanel          = nullptr;
+	VBoxContainer*                                    m_contextContent        = nullptr;
+	std::vector<Button*>                              m_contextButtons;
+	int                                               m_contextActive         = -1;
+	bool                                              m_contextMenuOpen       = false;
 	std::function<void(String const&)>                m_textChangedCallback;
 	std::function<void(String const&)>                m_editingStartedCallback;
 	std::function<void(String const&, EditEndReason)> m_editingEndedCallback;

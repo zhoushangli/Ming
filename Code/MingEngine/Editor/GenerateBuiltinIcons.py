@@ -152,7 +152,7 @@ def write_if_changed(output_path: Path, content: bytes) -> bool:
 def main() -> None:
     icon_directory = Path(__file__).resolve().parent / "Icons"
     output_path = icon_directory.parent / "BuiltinIcons.hpp"
-    source_directory = Path(__file__).resolve().parents[3] / "EditorIcons"
+    source_directory = Path(__file__).resolve().parents[3] / "EditorAssets" / "Icons"
     manifest = json.loads((source_directory / "manifest.json").read_text(encoding="utf-8"))
     sources = sorted(source_directory.glob("*.svg"))
     if {p.stem for p in sources} != set(manifest):
@@ -191,7 +191,7 @@ def main() -> None:
         changed = write_if_changed(output_path, content)
         brand = []
         for name, filename in [("Glyph", "ming-glyph.png"), ("Beam", "ming-beam.png")]:
-            data = (source_directory / "assets" / filename).read_bytes()
+            data = (source_directory.parent / "TitleBackground" / filename).read_bytes()
             brand.extend([f"inline constexpr uint8_t {name}[] =", "{"])
             for offset in range(0, len(data), BYTES_PER_LINE):
                 brand.append("\t" + ", ".join(f"0x{value:02x}" for value in data[offset:offset + BYTES_PER_LINE]) + ",")
