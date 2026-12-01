@@ -100,7 +100,7 @@ public:
 	bool    IsBuildingCSharpProject() const;
 	int32_t GetCSharpBuildExitCode() const;
 	bool    GenerateCSharpProject();
-	bool    OpenCSharpScript(VirtualPath const& path);
+	bool    OpenInVSCode(VirtualPath const& path);
 
 	// Start a menu build and return whether the build process was started.
 	// e.g. BuildCSharpProject() returns before the compiler finishes.

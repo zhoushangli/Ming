@@ -14,7 +14,7 @@ public:
 	~EditorCSharpBuildManager();
 
 	bool GenerateCSharpProject();
-	bool OpenCSharpScript(VirtualPath const& path);
+	bool OpenInVSCode(VirtualPath const& path);
 
 	bool BuildCSharpProject();
 	bool BeginCSharpBuild();

@@ -7,6 +7,7 @@
 #include "MingEngine/Engine/Render/SpriteSheet.hpp"
 #include "MingEngine/Engine/Render/RenderServer.hpp"
 #include "MingEngine/Engine/Render/BuiltinShaders.hpp"
+#include "MingEngine/Engine/Render/DebugGizmos.hpp"
 #include "MingEngine/Core/IO/ResourceLoader.hpp"
 #include "MingEngine/Scene/Core/SceneTree.hpp"
 #include "MingEngine/Scene/Core/Viewport.hpp"
@@ -22,14 +23,34 @@
 #include <d3d11.h>
 #include <wrl/client.h>
 #undef OPAQUE
+#undef RegisterClass
+#undef GetClassName
 #include <filesystem>
 #include <fstream>
 #include <cstdio>
 #include <cmath>
 #include <stdexcept>
+#include "MingEngine/Core/Object/Callable.hpp"
 
 namespace
 {
+class ShaderChangeProbe : public RefCounted
+{
+	MCLASS(ShaderChangeProbe, RefCounted)
+
+public:
+	void OnChanged() { ++m_changes; }
+
+protected:
+	static void BindMethods()
+	{
+		ClassDatabase::BindMethod("OnChanged", &ShaderChangeProbe::OnChanged, {});
+	}
+
+public:
+	int m_changes = 0;
+};
+
 class UpdatingMaterial : public ShaderMaterial
 {
 protected:
@@ -52,6 +73,7 @@ std::vector<Label*> meshLabels;
 std::vector<Label*> materialLabels;
 std::vector<TextureRect*> canvasSamples;
 MeshInstance3D* standardPreview = nullptr;
+MeshInstance3D* texturePreview = nullptr;
 
 void UpdatePreviewLayout(App& app)
 {
@@ -72,6 +94,10 @@ void UpdatePreviewLayout(App& app)
 	if (standardPreview != nullptr && height > 0.f)
 	{
 		standardPreview->SetLocalPosition(Vector3(772.f * 8.f / height, 60.f * 8.f / height, 0.f));
+	}
+	if (texturePreview != nullptr && height > 0.f)
+	{
+		texturePreview->SetLocalPosition(Vector3(992.f * 8.f / height, 60.f * 8.f / height, 0.f));
 	}
 }
 
@@ -94,6 +120,28 @@ void VerifyParsing()
 	};
 	Check(parse("shader_type spatial;"), "shader type alone is valid");
 	Check(!result.m_hasVertex && !result.m_hasFragment && result.m_uniforms.empty(), "both callbacks may be omitted");
+	Check(parse("shader_type spatial; uniform Texture2D albedo;"), "texture-only uniform source parses");
+	Check(result.m_uniformSource == "Texture2D albedo : register(t3);\n"
+		&& result.m_uniforms[0].m_defaultValue.GetType() == Variant::Type::ObjectPtr
+		&& result.m_uniforms[0].m_defaultValue.As<Object*>() == nullptr
+		&& result.m_uniforms[0].m_hint == PropertyInfo::Hint::ResourceType
+		&& result.m_uniforms[0].m_hintData == "TextureResource", "texture metadata exposes a nullable resource without a constant buffer");
+	Check(parse("shader_type spatial; group_uniforms Maps; uniform Texture2D a; uniform float x; uniform Texture2D b; uniform float4 y;"), "mixed texture and numeric uniforms parse");
+	Check(result.m_uniforms[0].m_textureSlot == 3 && result.m_uniforms[2].m_textureSlot == 4
+		&& result.m_uniforms[1].m_offset == 0 && result.m_uniforms[3].m_offset == 16
+		&& result.m_uniforms[2].m_group == "Maps", "texture slots, numeric offsets and groups stay independent");
+	std::string textures = "shader_type spatial;";
+	for (int i = 0; i < 13; ++i)
+	{
+		textures += "\nuniform Texture2D map" + std::to_string(i) + ";";
+	}
+	Check(parse(textures) && result.m_uniforms.back().m_textureSlot == 15, "last available texture slot is accepted");
+	Check(!parse(textures + "\nuniform Texture2D overflow;") && error.find("Case.mshader:15:") == 0, "texture capacity overflow reports its source line");
+	for (char const* invalid : { "uniform Texture2D x = 0;", "uniform Texture2D x[2];",
+		"uniform Texture2D x : hint_color;", "uniform Texture2D x, y;", "uniform Texture2D x; uniform float x;" })
+	{
+		Check(!parse(std::string("shader_type spatial; ") + invalid) && !error.empty() && result.m_uniforms.empty(), "invalid texture declarations fail with diagnostics");
+	}
 	Check(parse("\xEF\xBB\xBF// uniform fake {\nshader_type spatial;\nuniform float a = -1.25e-2;\nuniform float2 b = float2(+1, 2.f);\nuniform float3 c;\nuniform float4 d = float4(1,2,3,4);\nstruct Extra { float x; };\nfloat helper(float x) { if (x > 0) { return x; } return 0; }\nvoid vertex(inout VertexContext arbitrary) { arbitrary.modelPosition.x += helper(a); }"), "top level parser preserves ordinary HLSL");
 	Check(result.m_hasVertex && !result.m_hasFragment && result.m_uniforms.size() == 4, "callbacks and uniform declarations recognized");
 	Check(std::abs(result.m_uniforms[0].m_defaultValue.As<float>() + 0.0125f) < 0.00001f, "signed exponent default");
@@ -142,6 +190,7 @@ void VerifyParsing()
 		large += "uniform float p" + std::to_string(i) + ";";
 	}
 	Check(parse(large), "maximum supported constant buffer accepted");
+	Check(parse(large + "uniform Texture2D albedo;"), "texture does not consume constant buffer capacity");
 	Check(!parse(large + "uniform float overflow;"), "oversized constant buffer rejected");
 
 	Check(parse("shader_type spatial; uniform float value = 2.0; uniform float2 offset;"), "material metadata source");
@@ -165,7 +214,35 @@ void VerifyParsing()
 	result.m_uniforms[0].m_defaultValue = Variant(5.f);
 	reloaded->SetUniforms(result.m_uniforms);
 	Check(shader->MoveFrom(std::move(*reloaded)), "reload shader metadata");
-	Check(material->GetShaderParameter("value").As<float>() == 4.f, "resource revision preserves matching values");
+	Check(material->GetShaderParameter("value").As<float>() == 4.f, "resource change preserves matching values");
+
+	ClassDatabase::RegisterClass<ShaderChangeProbe>();
+	auto resourceEvents = CreateRef<ShaderChangeProbe>();
+	auto materialEvents = CreateRef<ShaderChangeProbe>();
+	shader->Connect("changed", Callable(resourceEvents.Get(), "OnChanged"));
+	material->Connect("property_list_changed", Callable(materialEvents.Get(), "OnChanged"));
+	shader->SetUniforms(result.m_uniforms);
+	Check(resourceEvents->m_changes == 1 && materialEvents->m_changes == 1,
+		"shader change emits resource and material property-list notifications");
+	auto notifiedReload = CreateRef<ShaderResource>();
+	notifiedReload->SetUniforms(result.m_uniforms);
+	Check(shader->MoveFrom(std::move(*notifiedReload)) && resourceEvents->m_changes == 2
+		&& materialEvents->m_changes == 2, "reload emits one notification after replacing complete shader data");
+	Check(!shader->MoveFrom(std::move(*material)) && resourceEvents->m_changes == 2,
+		"rejected shader replacement emits no change notification");
+	auto detached = CreateRef<ShaderResource>();
+	detached->SetUniforms(result.m_uniforms);
+	material->SetShaderResource(detached);
+	int changes = materialEvents->m_changes;
+	shader->SetUniforms(result.m_uniforms);
+	Check(materialEvents->m_changes == changes, "replaced shader no longer notifies the material");
+	material->SetShaderResource(shader);
+	auto subscriber = CreateRef<ShaderMaterial>();
+	subscriber->SetShaderResource(shader);
+	Callable subscription(subscriber.Get(), "OnShaderChanged");
+	Check(shader->IsConnected("changed", subscription), "material subscribes to shared shader");
+	subscriber = nullptr;
+	Check(!shader->IsConnected("changed", subscription), "destroyed material disconnects from shader");
 
 	Check(ClassDatabase::GetConstructor("MaterialResource") == nullptr, "base material cannot be constructed through reflection");
 	auto standard2D = CreateRef<StandardMaterial2D>();
@@ -316,8 +393,8 @@ void Populate(App& app)
 	auto texture = CreateRef<TextureResource>();
 	texture->m_image = image;
 	Check(texture->InitGPUResources(), "2D preview checker texture");
-	char const* titles[] = { "2D default", "2D nearest", "2D tint + linear", "3D standard" };
-	for (int index = 0; index < 4; ++index)
+	char const* titles[] = { "2D default", "2D nearest", "2D tint + linear", "3D standard", "Texture2D uniform" };
+	for (int index = 0; index < 5; ++index)
 	{
 		auto* label = MemNew<Label>();
 		label->SetText(titles[index]);
@@ -341,7 +418,7 @@ void Populate(App& app)
 			overlay->AddNode(sample);
 			canvasSamples.push_back(sample);
 		}
-		else
+		else if (index == 3)
 		{
 			auto material = CreateRef<StandardMaterial3D>();
 			material->SetTint(Color(1.f, 180.f / 255.f, 60.f / 255.f));
@@ -352,6 +429,18 @@ void Populate(App& app)
 			instance->SetLocalScale(Vector3(0.5f, 0.5f, 0.5f));
 			instance->SetLocalPosition(Vector3(772.f * 8.f / height, 60.f * 8.f / height, 0.f));
 			root->AddNode(instance);
+		}
+		else
+		{
+			auto material = CreateRef<ShaderMaterial>();
+			material->SetShaderResource(Ref<ShaderResource>(ResourceLoader::Load("res://Textures.mshader")));
+			Check(material->SetShaderParameter("albedo", Variant::FromRef(texture.Get())), "preview assigns Texture2D uniform");
+			texturePreview = MemNew<MeshInstance3D>();
+			texturePreview->SetMeshResource(mesh);
+			texturePreview->SetMaterialOverride(material);
+			texturePreview->SetLocalScale(Vector3(0.5f, 0.5f, 0.5f));
+			texturePreview->SetLocalPosition(Vector3(992.f * 8.f / height, 60.f * 8.f / height, 0.f));
+			root->AddNode(texturePreview);
 		}
 	}
 
@@ -703,7 +792,7 @@ void VerifyPipelineAndPostProcess(App& app)
     PostProcessChain chain;
     chain.AddPass(PostProcessPass("Single", solid));
     server.ViewportSetPostProcessChain(viewport, chain);
-    Check(draw().g > 0.95f, "single postprocess pass draws with ShaderData states");
+    Check(draw().r > 0.95f, "configured postprocess pass is bypassed and preserves scene color");
     RID custom = server.TextureCreateRenderTarget("CustomFixture", IntVec2(64, 64));
     std::string customSource(BuiltinShaders::PostProcessCopy);
     customSource.insert(customSource.find("struct VS_INPUT"), "Texture2D CustomTexture : register(t8);\nSamplerState CustomSampler : register(s8);\n");
@@ -719,11 +808,123 @@ void VerifyPipelineAndPostProcess(App& app)
     chain.AddPass(input);
     chain.AddPass(PostProcessPass("PingPong", copy));
     server.ViewportSetPostProcessChain(viewport, chain);
-    Check(draw().g > 0.95f, "custom output, slot eight input and ping pong retain the main chain");
+    Check(draw().r > 0.95f, "custom postprocess inputs and outputs stay inactive while bypassed");
     server.TextureFree(custom);
-    Check(draw().r > 0.95f, "invalid custom textures skip passes without corrupting main color");
+    Check(draw().r > 0.95f, "released custom textures remain unused while postprocess is bypassed");
     server.ViewportSetPostProcessChain(viewport, PostProcessChain());
-    Check(draw().r > 0.95f, "surface draw recovers after postprocess bindings");
+    Check(draw().r > 0.95f, "clearing the postprocess configuration preserves scene color");
+    RID overlayLayer = server.CanvasLayerCreate();
+    RID overlayItem = server.CanvasItemCreate();
+    server.CanvasLayerSetViewport(overlayLayer, viewport);
+    server.CanvasItemSetViewport(overlayItem, viewport);
+    server.CanvasLayerAddChild(overlayLayer, overlayItem);
+    server.CanvasItemAddRect(overlayItem, AABB2(Vector2::Zero, Vector2(32, 64)), Color::Green);
+    Check(draw().g > 0.95f, "2D overlay is composed after the original 3D scene color");
+    Check(ReadPixel(server, server.ViewportGetTexture(viewport), 44, 32).r > 0.95f,
+        "3D color remains visible outside the 2D overlay");
+    server.ViewportFreeCamera(viewport, camera);
+    Check(draw().g > 0.95f, "2D still renders when the viewport has no camera");
+    Check(ReadPixel(server, server.ViewportGetTexture(viewport), 44, 32).b > 0.95f,
+        "removing the camera clears the previous 3D image");
+    server.ViewportSetCamera(viewport, camera);
+
+    RID destination = server.ViewportCreate();
+    server.ViewportSetResolution(destination, IntVec2(64, 64));
+    server.ViewportSetActive(destination, true);
+    RID destinationLayer = server.CanvasLayerCreate();
+    RID destinationItem = server.CanvasItemCreate();
+    server.CanvasLayerSetViewport(destinationLayer, destination);
+    server.CanvasItemSetViewport(destinationItem, destination);
+    server.CanvasLayerAddChild(destinationLayer, destinationItem);
+    server.CanvasItemAddViewportRect(destinationItem, viewport, Rect2{Vector2::Zero, Vector2(64, 64)});
+    draw();
+    Check(ReadPixel(server, server.ViewportGetTexture(destination)).g > 0.95f
+        && ReadPixel(server, server.ViewportGetTexture(destination), 44, 32).r > 0.95f,
+        "embedded viewport samples the completed 3D and 2D composition");
+    server.CanvasItemFree(destinationItem);
+    server.CanvasLayerFree(destinationLayer);
+    server.ViewportFree(destination);
+    server.CanvasItemFree(overlayItem);
+    server.CanvasLayerFree(overlayLayer);
+    Check(draw().r > 0.95f, "freeing the overlay restores the original scene color");
+
+    DebugGizmos::AddWorldAABB(AABB3(Vector3(0.25f, 0.25f, 0.1f), Vector3(1.75f, 1.75f, 0.2f)),
+        -1.f, Color::Green, Color::Green, DebugRenderMode::ALWAYS);
+    Check(draw().g > 0.95f, "world gizmos use the shared server upload and 3D draw path");
+    DebugGizmos::Clear();
+    Check(draw().r > 0.95f, "clearing world gizmos releases their geometry and restores scene color");
+
+    server.Instance3DSetRenderPass(first, RenderRequestPass::Skybox);
+    Check(draw().r > 0.95f, "skybox pass renders into scene color");
+    select(green, "depth_disabled,cull_disabled", Color::Green);
+    server.Instance3DSetVisible(second, true);
+    Check(draw().g > 0.95f, "opaque pass executes after skybox pass");
+    server.Instance3DSetRenderPass(first, RenderRequestPass::EditorOverlay);
+    Check(draw().r > 0.95f, "editor overlay executes after copying opaque scene color");
+    server.Instance3DSetRenderPass(first, RenderRequestPass::Opaque);
+    server.Instance3DSetVisible(second, false);
+
+    auto originalShader = red->GetShaderResource();
+    std::string lightSource = BuiltinShaders::BuildSurfaceShaderSource(
+        "void vertex(inout VertexContext v) {}\n"
+        "void fragment(inout FragmentContext f) { f.color = float4("
+        "directionalLight.Color * directionalLight.Intensity + float3(0, NumPointLights * 0.25, NumSpotLights * 0.25), 1); }\n",
+        "ViewportLights.hlsl");
+    std::string lightOutput = "output.color = float4(f.color.rgb * lighting.diffuse + lighting.specular, f.color.a);";
+    lightSource.replace(lightSource.find(lightOutput), lightOutput.size(), "output.color = f.color;");
+    ShaderConfig lightConfig;
+    lightConfig.m_depthMode = DepthMode::DISABLED;
+    lightConfig.m_rasterizerMode = RasterizerMode::SOLID_CULL_NONE;
+    auto lightShader = server.GetBuiltinShaderResource("ViewportLightsFixture", lightSource, lightConfig);
+    Check(lightShader.IsValid(), "viewport light fixture compiles");
+    red->SetShaderResource(lightShader);
+    RID lightViewport = server.ViewportCreate();
+    RID lightScenario = server.ScenarioCreate();
+    server.ViewportSetResolution(lightViewport, IntVec2(64, 64));
+    server.ViewportSetActive(lightViewport, true);
+    server.ViewportSetCamera(lightViewport, camera);
+    server.ViewportSetScenario(lightViewport, lightScenario);
+    RID lightMesh = server.Instance3DCreate();
+    server.Instance3DSetBase(lightMesh, front->GetMeshRID());
+    server.Instance3DSetScenario(lightMesh, lightScenario);
+    std::vector<RID> lights;
+    std::vector<RID> lightInstances;
+    for (LightType type : {LightType::Directional, LightType::Omni, LightType::Spot, LightType::Directional})
+    {
+        RID light = server.LightCreate(type);
+        RID instance = server.Instance3DCreate();
+        server.LightSetColor(light, lights.size() == 3 ? Color::Green : Color::Red);
+        server.LightSetIntensity(light, 1.f);
+        server.Instance3DSetBase(instance, light);
+        server.Instance3DSetScenario(instance, lights.size() == 3 ? lightScenario : scenario);
+        lights.push_back(light);
+        lightInstances.push_back(instance);
+    }
+    for (int frame = 0; frame < 2; ++frame)
+    {
+        pixel = draw();
+        Color other = ReadPixel(server, server.ViewportGetTexture(lightViewport));
+        Check(pixel.r > 0.95f && std::abs(pixel.g - 0.25f) < 0.02f && std::abs(pixel.b - 0.25f) < 0.02f
+            && other.r < 0.02f && other.g > 0.95f && other.b < 0.02f,
+            "each viewport receives its own directional, point and spot light constants");
+    }
+    for (size_t index = 0; index < 3; ++index)
+    {
+        server.Instance3DSetVisible(lightInstances[index], false);
+    }
+    pixel = draw();
+    Check(pixel.r < 0.02f && pixel.g < 0.02f && pixel.b < 0.02f,
+        "removing all visible lights clears the previous viewport light constants");
+    for (size_t index = 0; index < lights.size(); ++index)
+    {
+        server.Instance3DFree(lightInstances[index]);
+        server.LightFree(lights[index]);
+    }
+    server.Instance3DFree(lightMesh);
+    server.ViewportFree(lightViewport);
+    server.ScenarioFree(lightScenario);
+    red->SetShaderResource(originalShader);
+
     auto samplerImage = CreateRef<Image>();
     Check(samplerImage->LoadFromRGBA8(IntVec2(2, 1), {0, 0, 0, 255, 255, 255, 255, 255}), "sampler fixture image");
     auto samplerTexture = CreateRef<TextureResource>();
@@ -756,6 +957,52 @@ void VerifyPipelineAndPostProcess(App& app)
         Check(red->SetShaderParameter("diffuse_texture", Variant::FromRef(nullptr)), "restore ordinary material white fallback");
         Check(draw().r > 0.95f, "ordinary material draw recovers between fixed sampler draws");
     }
+    auto textureShader = Ref<ShaderResource>(ResourceLoader::Load("res://Textures.mshader"));
+    Check(textureShader.IsValid(), "Texture2D fixture compiles through the resource loader");
+    auto redImage = CreateRef<Image>();
+    Check(redImage->LoadFromRGBA8(IntVec2(1, 1), {255, 0, 0, 255}), "texture uniform red image");
+    auto redTexture = CreateRef<TextureResource>();
+    redTexture->m_image = redImage;
+    Check(redTexture->InitGPUResources(), "texture uniform red upload");
+    auto greenImage = CreateRef<Image>();
+    Check(greenImage->LoadFromRGBA8(IntVec2(1, 1), {0, 255, 0, 255}), "texture uniform green image");
+    auto greenTexture = CreateRef<TextureResource>();
+    greenTexture->m_image = greenImage;
+    Check(greenTexture->InitGPUResources(), "texture uniform green upload");
+    red->SetShaderResource(textureShader);
+    green->SetShaderResource(textureShader);
+    Check(red->SetShaderParameter("albedo", Variant::FromRef(redTexture.Get()))
+        && green->SetShaderParameter("albedo", Variant::FromRef(greenTexture.Get())), "shared shader accepts independent texture overrides");
+    pixel = draw();
+    Check(pixel.r > 0.15f && pixel.g < 0.01f && pixel.b < 0.01f, "first material samples its named texture and white detail fallback");
+    server.Instance3DSetVisible(first, false);
+    server.Instance3DSetVisible(second, true);
+    pixel = draw();
+    Check(pixel.g > 0.15f && pixel.r < 0.01f && pixel.b < 0.01f, "second material with shared shader samples its own texture");
+    Check(green->SetShaderParameter("detail", Variant::FromRef(redTexture.Get())), "set second texture uniform");
+    pixel = draw();
+    Check(pixel.r < 0.01f && pixel.g < 0.01f && pixel.b < 0.01f, "two texture uniforms bind independently in a single draw");
+    Check(green->ClearShaderParameterOverride("detail")
+        && green->SetShaderParameter("albedo", Variant::FromRef(redTexture.Get()))
+        && green->SetShaderParameter("strength", 0.5f), "update texture and mixed numeric uniform");
+    redTexture = nullptr;
+    pixel = draw();
+    Check(pixel.r > 0.08f && pixel.r < 0.12f && pixel.g < 0.01f, "material retains texture ownership and uploads numeric offset independently");
+    Check(green->SetShaderParameter("albedo", Variant::FromRef(nullptr)), "explicitly clear texture uniform");
+    pixel = draw();
+    Check(pixel.r > 0.08f && pixel.g > 0.08f && pixel.b > 0.08f, "cleared texture restores white without previous draw bindings");
+    server.Instance3DSetVisible(first, true);
+    server.Instance3DSetVisible(second, false);
+    pixel = draw();
+    Check(pixel.r > 0.15f && pixel.g < 0.01f, "returning to first material restores its independent texture");
+    auto textureOnly = Ref<ShaderResource>(ResourceLoader::Load("res://TextureOnly.mshader"));
+    Check(textureOnly.IsValid(), "texture-only shader compiles without a constant buffer");
+    red->SetShaderResource(textureOnly);
+    pixel = draw();
+    Check(pixel.r > 0.15f && pixel.g < 0.01f, "texture-only shader samples preserved material override");
+    select(red, "blend_opaque,depth_disabled,cull_disabled", Color::Red);
+    std::printf("TEXTURE_UNIFORMS: PASS loader, GPU sampling, independent materials, updates, clearing and ownership\n");
+
     auto standard = CreateRef<StandardMaterial3D>();
     RID standardRID = server.PrepareMaterial(*standard);
     RID generated = server.GetMaterialData(standardRID)->m_shader;
@@ -773,13 +1020,14 @@ void VerifyPipelineAndPostProcess(App& app)
     server.ViewportSetResolution(viewport, IntVec2(80, 80));
     Check(server.ViewportGetTexture(viewport) == outputRID
         && server.GetTextureData(outputRID)->GetDimensions() == IntVec2(80, 80), "viewport resize keeps texture RID and refreshes dimensions");
+    Check(draw().r > 0.95f, "resized viewport renders through the split pipeline");
     server.Instance3DFree(first);
     server.Instance3DFree(second);
     server.ViewportFree(viewport);
     server.CameraFree(camera);
     server.ScenarioFree(scenario);
     Check(server.GetTextureData(outputRID) == nullptr, "viewport destruction releases its output texture");
-    std::printf("PIPELINE_POSTPROCESS: PASS GPU blend, depth, cull, wireframe, custom inputs and resize\n");
+    std::printf("PIPELINE_POSTPROCESS: PASS GPU blend, depth, cull, wireframe, postprocess bypass, viewport composition and resize\n");
 }
 
 int main(int argc, char** argv)

@@ -96,7 +96,31 @@ void fragment(inout FragmentContext f)
 
 ## MShader parameters
 
-Place `uniform` declarations before ordinary HLSL definitions. Supported types are `int`, `float`, `float2`, `float3`, `float4`. Integers remain signed 32-bit HLSL integers. Defaults accept signed numeric literals and vector constructors with matching numeric components; omitted defaults are zero.
+Place `uniform` declarations before ordinary HLSL definitions. Supported types are `int`, `float`, `float2`, `float3`, `float4`, `Texture2D`. Integers remain signed 32-bit HLSL integers. Numeric defaults accept signed numeric literals and vector constructors with matching numeric components; omitted numeric defaults are zero.
+
+### Texture2D uniforms / 纹理参数
+
+`uniform Texture2D albedo;` exposes a `TextureResource` field in the material Inspector. Assign it with `SetShaderParameter("albedo", texture)` or the existing resource picker/drop control. Each material keeps its own texture values even when sharing a shader. An unassigned or explicitly cleared texture samples the existing white fallback. Texture uniforms have no initializer, array or hint syntax in this version.
+
+`uniform Texture2D albedo;` 会在材质 Inspector 中显示纹理资源字段，可使用资源选择器、拖放或 `SetShaderParameter("albedo", texture)` 赋值。共用 shader 的材质分别保存纹理参数；未赋值或清空时沿用白色纹理回退。本版纹理声明不支持初始值、数组或 hint。
+
+```hlsl
+shader_type spatial;
+uniform Texture2D albedo;
+
+void fragment(inout FragmentContext f)
+{
+    f.color = albedo.Sample(BilinearWrapSampler, f.uv);
+}
+```
+
+Custom textures use `t3` through `t15` in declaration order; `t0` through `t2` remain reserved for built-in surface textures. Texture and numeric declarations may be interleaved without consuming each other's slots. The shader preview includes a checkerboard Texture2D example using `Textures.mshader`; `TextureOnly.mshader` covers texture-only declarations.
+
+自定义纹理按声明顺序使用 `t3–t15`，内置表面纹理保留 `t0–t2`。纹理与数值 uniform 可以混排，分别分配纹理槽位与常量偏移。shader 预览包含使用 `Textures.mshader` 的棋盘格纹理示例；`TextureOnly.mshader` 覆盖纯纹理声明。
+
+Shader parameter groups appear before the shader and sampling fields in both standalone and nested material Inspectors. Values and overrides continue to be saved on the material.
+
+独立和内嵌材质 Inspector 均将 shader 参数分组显示在 shader 与采样属性之前；参数值及覆盖仍保存于材质。
 
 ```hlsl
 shader_type spatial;
@@ -123,7 +147,7 @@ material->SetShaderParameter("rgb", Vector3(1.0f, 0.0f, 0.0f));
 meshInstance->SetMaterialOverride(material);
 ```
 
-Types strictly match `int`, `float` and `Vector2/3/4`. Unknown names or mismatched types return false and preserve the previous value. RenderRequest stores a Material RID. RenderServer packs the latest numeric values into MaterialData when the draw resolves that RID. Renderer uploads its byte vector to a reusable constant buffer at b6 before each draw and unbinds b6 for materials without constants. Updating a shared material before drawing affects all requests that use it. Materials sharing a Shader retain independent values. Shader replacement or resource reload preserves matching names and types. New parameters and type changes use the new declaration defaults; removed parameters are discarded.
+Types strictly match `int`, `float` and `Vector2/3/4`. Unknown names or mismatched types return false and preserve the previous value. RenderRequest stores a Material RID. RenderServer packs the latest numeric values into MaterialData when the draw resolves that RID. RenderServer uploads its byte vector to a reusable constant buffer at b6 before each draw and unbinds b6 for materials without constants. Updating a shared material before drawing affects all requests that use it. Materials sharing a Shader retain independent values. Shader replacement or resource reload preserves matching names and types. New parameters and type changes use the new declaration defaults; removed parameters are discarded.
 
 The parser checks top-level declarations, callback signatures and delimiter boundaries without an AST. Ordinary HLSL and preprocessor directives pass through. MShader declarations and callbacks must appear directly in the main file, independently of macros, conditional compilation and include files. No canvas_item, texture uniform declarations, arrays or matrices are provided. Shader parameters support Inspector editing and material resource persistence.
 
@@ -236,4 +260,6 @@ Shared materials resolve the latest data at draw time: submitting red A, changin
 
 共享材质在绘制时读取最新值：先以红色提交 A，再将同一材质改蓝并提交 B，统一绘制时两个都蓝。独立参数使用不同材质。Shader 和纹理重载保留 RID 并更新 GPU 数据；失败不替换旧资源。Viewport 和后处理临时纹理只注册 TextureData，不创建额外 TextureResource。
 
-The shader lifecycle harness verifies GPU blending, depth tests/writes, culling, wireframe, custom postprocess inputs/outputs, ping/pong, stale RIDs and viewport resize. Invalid-input fixtures intentionally emit diagnostics.
+The shader lifecycle harness verifies GPU blending, depth tests/writes, culling, wireframe, postprocess bypass with configured passes and custom inputs/outputs, stale RIDs and viewport resize. Postprocess execution and Ping/Pong allocation are temporarily disabled; the scene color is copied unchanged before UI composition. Invalid-input fixtures intentionally emit diagnostics.
+
+????????????? Ping/Pong ??????????????? UI???????????????????3D ? 2D ?????????? Viewport ??????

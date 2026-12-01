@@ -6,10 +6,13 @@
 #include "MingEngine/Core/Render/RID.hpp"
 
 #include <string>
+#include <vector>
 
 class Projection;
 struct TextureData;
 struct ShaderData;
+struct MaterialData;
+struct MaterialTextureBinding;
 class VertexBuffer;
 class IndexBuffer;
 class ConstantBuffer;
@@ -29,6 +32,11 @@ public:
 	virtual void BeginFrame()             = 0;
 	virtual void EndFrame()               = 0;
 	virtual void CreateRenderingContext() = 0;
+
+	bool BindMaterial(
+		MaterialData const& material,
+		std::vector<MaterialTextureBinding> const& textureOverrides,
+		RID defaultWhite, RID defaultNormal, RID defaultSGE);
 
 	virtual void BindCamera(Projection const& projection) = 0;
 
@@ -111,4 +119,10 @@ public:
 		UpdateConstantBuffer(buffer, data);
 		BindConstantBuffer(buffer, BuiltinConstantBufferDescs[index].slot);
 	}
+protected:
+	void ReleaseMaterialResources();
+
+private:
+	ConstantBuffer* m_materialParameterBuffer         = nullptr;
+	unsigned int    m_materialParameterBufferCapacity = 0;
 };

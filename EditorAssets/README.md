@@ -14,7 +14,7 @@
 
 参考文件：动作图标 [Save.svg](Save.svg)、类型图标 [Node2D.svg](Node2D.svg)、材质图标 [StandardMaterial2D.svg](StandardMaterial2D.svg) / [StandardMaterial3D.svg](StandardMaterial3D.svg)、抽象类型 [CanvasItem.svg](CanvasItem.svg)。
 
-标准材质沿用 ShaderMaterial 的同一圆盘主体（中心 8,8，半径 7，45% 淡层，无外轮廓），在右下角分别标注路径绘制的 2D / 3D；ShaderMaterial 的波形标记也位于同一右下角区域。三者共用角标的透明间隙，不添加底框。材质家族不采用 CanvasItem 的淡层加细轮廓样式。它们属于资源，均使用 `tn` 暖灰色，不按名称中的 2D / 3D 改成节点类型色。
+材质家族共用同一圆盘主体（中心 8,8，半径 7，45% 淡层，无外轮廓），波浪及路径绘制的 2D / 3D 标记均位于主体内部偏下，与 ShaderResource 纸张内的波浪共享视觉中心（7.5,10）。ShaderResource 与 ShaderMaterial 使用相同波浪路径和线宽；2D / 3D 保留相同字形大小。主体与标记之间沿符号轮廓保留约 1 单位透明间隙，不使用矩形角标缺口或底框。材质家族不采用 CanvasItem 的淡层加细轮廓样式。它们属于资源，均使用 `tn` 暖灰色，不按名称中的 2D / 3D 改成节点类型色。
 
 ## 颜色与清单
 

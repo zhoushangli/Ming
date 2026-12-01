@@ -256,7 +256,9 @@
     <ClCompile Include="Engine\Render\IndexBuffer.cpp" />
     <ClCompile Include="Engine\Render\PostProcessChain.cpp" />
     <ClCompile Include="Engine\Render\Projection.cpp" />
-    <ClCompile Include="Engine\Render\Renderer.cpp" />
+    <ClCompile Include="Engine\Render\Render2D\Render2D.cpp" />
+    <ClCompile Include="Engine\Render\Render3D\Render3DPasses.cpp" />
+    <ClCompile Include="Engine\Render\Render3D\Render3D.cpp" />
     <ClCompile Include="Engine\Render\RenderContext.cpp" />
     <ClCompile Include="Engine\Render\SpriteAnimDefinition.cpp" />
     <ClCompile Include="Engine\Render\SpriteSheet.cpp" />
@@ -453,6 +455,7 @@
     <ClInclude Include="Engine\Input\InputSystem.hpp" />
     <ClInclude Include="Engine\Input\KeyboardState.hpp" />
     <ClInclude Include="Engine\Input\XboxController.hpp" />
+    <ClInclude Include="Engine\Render\RenderPass.hpp" />
     <ClInclude Include="Engine\Render\RenderBackend.hpp" />
     <ClInclude Include="Engine\Render\RenderTypes.hpp" />
     <ClInclude Include="Engine\Render\TextServer.hpp" />
@@ -471,7 +474,11 @@
     <ClInclude Include="Engine\Render\PostProcessChain.hpp" />
     <ClInclude Include="Engine\Render\Projection.hpp" />
     <ClInclude Include="Engine\Render\RenderContext.hpp" />
-    <ClInclude Include="Engine\Render\Renderer.hpp" />
+    <ClInclude Include="Engine\Render\Render2D\Render2D.hpp" />
+    <ClInclude Include="Engine\Render\Render3D\Render3DPasses.hpp" />
+    <ClInclude Include="Engine\Render\Render3D\Render3D.hpp" />
+    <ClInclude Include="Engine\Render\Render2D\RenderContext2D.hpp" />
+    <ClInclude Include="Engine\Render\Render3D\RenderContext3D.hpp" />
     <ClInclude Include="Engine\Render\SpriteAnimDefinition.hpp" />
     <ClInclude Include="Engine\Render\TextureBindingSlots.hpp" />
     <ClInclude Include="Engine\Render\SpriteSheet.hpp" />

@@ -1,4 +1,5 @@
 #include "MingEngine/Engine/Render/MShaderParser.hpp"
+#include "MingEngine/Engine/Render/TextureBindingSlots.hpp"
 
 #include <cctype>
 #include <cmath>
@@ -391,9 +392,9 @@ void ParseUniform(std::vector<Token> const& tokens, size_t& index, MShaderParseR
 	Expect(tokens, index, "uniform");
 	std::string type = tokens[index].m_text;
 	unsigned int components = type == "float" || type == "int" ? 1 : type == "float2" ? 2 : type == "float3" ? 3 : type == "float4" ? 4 : 0;
-	if (components == 0)
+	if (components == 0 && type != "Texture2D")
 	{
-		Fail(tokens, index, "uniform type must be int, float, float2, float3 or float4");
+		Fail(tokens, index, "uniform type must be int, float, float2, float3, float4 or Texture2D");
 	}
 	++index;
 	MShaderUniform uniform;
@@ -403,6 +404,37 @@ void ParseUniform(std::vector<Token> const& tokens, size_t& index, MShaderParseR
 		Fail(tokens, index, "invalid or duplicate uniform name");
 	}
 	++index;
+	uniform.m_group = group;
+	unsigned int constantCount = 0;
+	unsigned int textureSlot = SurfaceTextureSlot::Count;
+	for (auto const& previous : result.m_uniforms)
+	{
+		if (previous.m_binding == MShaderUniform::Binding::Texture)
+		{
+			++textureSlot;
+		}
+		else
+		{
+			++constantCount;
+		}
+	}
+	if (type == "Texture2D")
+	{
+		if (textureSlot >= PostProcessTextureSlot::MaxSamplerSlots)
+		{
+			Fail(tokens, index, "material texture uniforms exceed available slots t3-t15");
+		}
+		Expect(tokens, index, ";");
+		uniform.m_binding = MShaderUniform::Binding::Texture;
+		uniform.m_textureSlot = textureSlot;
+		uniform.m_byteSize = 0;
+		uniform.m_defaultValue = Variant(static_cast<Object*>(nullptr));
+		uniform.m_hint = PropertyInfo::Hint::ResourceType;
+		uniform.m_hintData = "TextureResource";
+		result.m_uniforms.push_back(std::move(uniform));
+		return;
+	}
+
 	ParseUniformHint(tokens, index, uniform, type);
 	uniform.m_defaultValue = ParseUniformDefault(tokens, index, type, components);
 	if (uniform.m_hint == PropertyInfo::Hint::Color)
@@ -411,14 +443,13 @@ void ParseUniform(std::vector<Token> const& tokens, size_t& index, MShaderParseR
 		uniform.m_defaultValue = Color(v.x, v.y, v.z, v.w);
 	}
 	Expect(tokens, index, ";");
-	if (result.m_uniforms.size() >= 4096)
+	if (constantCount >= 4096)
 	{
 		Fail(tokens, index, "material constants exceed 64 KiB");
 	}
-	unsigned int slot = static_cast<unsigned int>(result.m_uniforms.size());
+	unsigned int slot = constantCount;
 	uniform.m_offset = slot * 16;
 	uniform.m_byteSize = type == "int" ? sizeof(int32_t) : components * sizeof(float);
-	uniform.m_group = group;
 	result.m_uniformSource += "    " + type + " " + uniform.m_name + " : packoffset(c" + std::to_string(slot) + ");\n";
 	result.m_uniforms.push_back(std::move(uniform));
 }
@@ -545,9 +576,16 @@ bool MShaderParser::Parse(std::string const& source, std::string const& path, MS
 				SkipHlslDefinition(tokens, index, result);
 			}
 		}
-		if (!result.m_uniforms.empty())
+		if (!result.m_uniformSource.empty())
 		{
 			result.m_uniformSource = "cbuffer MShaderMaterialConstants : register(b6)\n{\n" + result.m_uniformSource + "};\n";
+		}
+		for (auto const& uniform : result.m_uniforms)
+		{
+			if (uniform.m_binding == MShaderUniform::Binding::Texture)
+			{
+				result.m_uniformSource += "Texture2D " + uniform.m_name + " : register(t" + std::to_string(uniform.m_textureSlot) + ");\n";
+			}
 		}
 		return true;
 	}

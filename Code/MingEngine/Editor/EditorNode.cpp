@@ -451,9 +451,9 @@ bool EditorNode::GenerateCSharpProject()
 	return m_buildManager->GenerateCSharpProject();
 }
 
-bool EditorNode::OpenCSharpScript(VirtualPath const& path)
+bool EditorNode::OpenInVSCode(VirtualPath const& path)
 {
-	return m_buildManager->OpenCSharpScript(path);
+	return m_buildManager->OpenInVSCode(path);
 }
 
 bool EditorNode::BuildCSharpProject()

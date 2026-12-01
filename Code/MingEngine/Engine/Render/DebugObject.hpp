@@ -6,7 +6,7 @@
 
 class BitmapFont;
 struct TextureData;
-class Renderer;
+class RenderServer;
 class VertexBuffer;
 
 enum class DebugObjectType
@@ -38,15 +38,15 @@ public:
 	DebugObject(DebugObject&& other) noexcept;
 	DebugObject& operator=(DebugObject&& other) noexcept;
 
-	void          CreateVertexBuffer(Renderer& renderer);
-	DebugObject   Clone(Renderer& renderer) const;
-	void          UpdateRenderData(Renderer& renderer, BitmapFont* font, int messageLine = -1);
+	void          CreateVertexBuffer(RenderServer& server);
+	DebugObject   Clone(RenderServer& server) const;
+	void          UpdateRenderData(RenderServer& server, BitmapFont* font, int messageLine = -1);
 	RenderRequest SubmitRenderRequest() const;
 	Color         GetCurrentColor() const;
 	bool          IsScreenObject() const;
 
 private:
-	void UploadVertices(Renderer& renderer, std::vector<Vertex> const& vertices);
+	void UploadVertices(RenderServer& server, std::vector<Vertex> const& vertices);
 	bool UsesUniformColor() const;
 
 public:

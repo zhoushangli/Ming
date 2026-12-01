@@ -97,9 +97,11 @@ Ming Engine 通过 .NET 承载 C# 游戏脚本。`MingSharp` 提供托管 API，
 dotnet pack Code/CSharp/SDK/Ming.NET.Sdk/Ming.NET.Sdk.csproj -c Release
 ```
 
-此命令以 Release 构建托管 API 和源码生成器，输出 `Temporary/NuGet/Ming.NET.Sdk.0.1.0-dev.1.nupkg`。普通引擎构建不生成包。包内包含 SDK 构建规则、`MingSharp.dll`、API 文档和源码生成器，不包含引擎运行程序。
+此命令以 Release 构建托管 API 和源码生成器，输出 `Temporary/NuGet/Ming.NET.Sdk.0.1.3.nupkg`。普通引擎构建不生成包。包内包含 SDK 构建规则、`MingSharp.dll`、API 文档和源码生成器，不包含引擎运行程序。
 
-包名和版本统一维护在 `Code/CSharp/MingSdkPackage.props` 中，并在构建时嵌入 MingPlugin。新游戏项目使用 `<Project Sdk="Ming.NET.Sdk/0.1.0-dev.1">`，目标框架仍为 `net9.0`。生成器不会自动改写已有项目。
+包名和版本统一维护在 `Code/CSharp/MingSdkPackage.props` 中，并在构建时嵌入 MingPlugin。新游戏项目使用 `<Project Sdk="Ming.NET.Sdk/0.1.3">`，目标框架仍为 `net9.0`。生成器不会自动改写已有项目。
+
+当前编辑器和游戏进程均加载项目的 `.ming/dotnet/bin/Debug/Game.dll`，使用 Release 原生引擎时也需要先构建 Debug 游戏程序集。三个交付示例从 nuget.org 还原 SDK，编译 API 则通过相对路径引用相邻引擎的 `Run/MingSharp/Api`。
 
 在 nuget.org 点击 **Upload** 上传 `.nupkg`，核对元数据并提交。等待校验和索引完成后，再执行 `dotnet build Game.csproj` 构建游戏项目。发布之前，全新环境无法从 nuget.org 还原此包；本流程不配置本地包源。打包、发布和运行验证分别确认。
 

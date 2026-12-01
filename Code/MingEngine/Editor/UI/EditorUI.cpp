@@ -264,7 +264,7 @@ void EditorUI::CreateResource(VirtualPath const& directory, std::function<void(V
 	m_createResourceContent->AddNode(types);
 	types->SetItems({ { 1, 0, "ShaderMaterial", true, false,
 		EditorIcons::GetIconTexture("ShaderMaterial"), EditorIcons::GetIconColor("ShaderMaterial", types) },
-		{ 2, 0, "StandardMaterial2D", true, false, EditorIcons::GetIconTexture("StandardMaterial3D"), EditorIcons::GetIconColor("StandardMaterial3D", types) },
+		{ 2, 0, "StandardMaterial2D", true, false, EditorIcons::GetIconTexture("StandardMaterial2D"), EditorIcons::GetIconColor("StandardMaterial2D", types) },
 		{ 3, 0, "StandardMaterial3D", true, false, EditorIcons::GetIconTexture("StandardMaterial3D"), EditorIcons::GetIconColor("StandardMaterial3D", types) } });
 	types->Select(1);
 	EditorPopupUtils::AddLabel(m_createResourceContent, "A material drawn with a shader.", "EditorStatusLabel");

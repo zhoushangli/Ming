@@ -339,6 +339,8 @@ void D3D11RenderBackend::Startup()
 
 void D3D11RenderBackend::Shutdown()
 {
+	ReleaseMaterialResources();
+
 	DestroyTexture(m_defaultBlackTexture);
 	m_defaultBlackTexture = nullptr;
 

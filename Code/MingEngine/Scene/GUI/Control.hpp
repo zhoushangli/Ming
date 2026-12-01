@@ -60,7 +60,7 @@ public:
 public:
 	~Control() override;
 
-	static void BindMethods() {}
+	static void BindMethods();
 
 	// We use Update Size instead of SetSize here, because we have a custom minimum size
 	// which is user defined size data

@@ -23,7 +23,7 @@ private:
 		InspectorProperty* m_field  = nullptr;
 		Variant            m_original;
 		Variant            m_originalState;
-		uint64_t           m_revision = 0;
+		bool               m_invalidated = false;
 		Variant            m_last;
 		bool               m_applying = false;
 	};
@@ -78,7 +78,7 @@ public:
 	void EditResource(EditorInspector* child, ObjectID resource);
 
 protected:
-	static void BindMethods() {}
+	static void BindMethods();
 	void OnNotification(int notification);
 
 private:
@@ -89,6 +89,7 @@ private:
 	void RefreshValues();
 	bool FilterProperties();
 	void LayoutHeaders();
+	void OnPropertyListChanged();
 	void BeginPropertyEdit(std::string const& name, ObjectID id, InspectorProperty* field);
 	void PreviewPropertyValue(Variant const& value);
 	void EndPropertyEdit(bool accept);
@@ -105,11 +106,12 @@ private:
 	EditorInspector* m_parentInspector = nullptr;
 	EditorInspector* m_rootInspector = this;
 	Ref<Resource> m_resource;
+	Control* m_texturePreview = nullptr;
 	int m_depth = 0;
 	std::string m_filter;
 	std::map<std::pair<ObjectID, std::string>, bool> m_expandedResources;
 	std::vector<std::string> m_inheritanceChain;
 	std::vector<PropertyGroup> m_propertyGroups;
 	PropertyEdit m_propertyEdit;
-	uint64_t m_propertyListRevision = 0;
+	bool m_propertyListChanged = false;
 };

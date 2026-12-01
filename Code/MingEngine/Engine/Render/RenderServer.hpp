@@ -13,11 +13,19 @@
 #include <string>
 #include <string_view>
 
-class Renderer;
+class Render2D;
+class Render3D;
+class RenderBackend;
+class ConstantBuffer;
 
 class RenderServer : public Object
 {
 	MCLASS(RenderServer, Object)
+
+	friend class Render2D;
+	friend class Render3D;
+	friend class SkyboxPass;
+	friend class OpaquePass;
 
 public:
 	explicit RenderServer(RendererServerConfig config);
@@ -33,15 +41,15 @@ public:
 
 	void Render();
 
-	RID PrepareMaterial(MaterialResource& material);
+	RID           PrepareMaterial(MaterialResource& material);
 	MaterialData* GetMaterialData(RID material);
-	RID MaterialCreateTransient(MaterialData const& data);
-	ShaderData* GetShaderData(RID shader);
-	TextureData* GetTextureData(RID texture);
-	RID TextureRegister(TextureData* data);
-	void ShaderFree(RID shader);
-	void ShaderReplace(RID shader, RID replacement);
-	void MaterialFree(RID material);
+	RID           MaterialCreateTransient(MaterialData const& data);
+	ShaderData*   GetShaderData(RID shader);
+	TextureData*  GetTextureData(RID texture);
+	RID           TextureRegister(TextureData* data);
+	void          ShaderFree(RID shader);
+	void          ShaderReplace(RID shader, RID replacement);
+	void          MaterialFree(RID material);
 
 #pragma region Canvas API
 
@@ -113,10 +121,10 @@ public:
 	void ViewportSetCamera(RID viewport, RID camera);
 	void ViewportFreeCamera(RID viewport, RID camera);
 
-	void        ViewportSubmitRenderRequest(RID viewport, RenderRequest const& request);
-	RID ViewportGetTexture(RID viewport) const;
-	void        ViewportSetScenario(RID viewport, RID scenario);
-	void        ViewportSetPresentToScreen(RID viewport, bool presentToScreen);
+	void ViewportSubmitRenderRequest(RID viewport, RenderRequest const& request);
+	RID  ViewportGetTexture(RID viewport) const;
+	void ViewportSetScenario(RID viewport, RID scenario);
+	void ViewportSetPresentToScreen(RID viewport, bool presentToScreen);
 
 #pragma endregion
 
@@ -142,7 +150,7 @@ public:
 	RID  TextureCreate(TextureResource const& textureResource);
 	void TextureFree(RID texture);
 	bool TextureRefresh(RID texture, TextureResource const& textureResource);
-	RID TextureCreateRenderTarget(char const* name, IntVec2 dimensions);
+	RID  TextureCreateRenderTarget(char const* name, IntVec2 dimensions);
 
 #pragma endregion
 
@@ -177,11 +185,16 @@ public:
 
 #pragma endregion
 
-	RID CreateShader(std::string const& name, std::string const& source, std::string const& sourcePath = {}, ShaderConfig config = {});
+	RID CreateShader(
+		std::string const& name,
+		std::string const& source,
+		std::string const& sourcePath = {},
+		ShaderConfig       config     = {});
 
-	Ref<ShaderResource> GetBuiltinShaderResource(std::string const& name, std::string_view source, ShaderConfig config = {});
+	Ref<ShaderResource> GetBuiltinShaderResource(
+		std::string const& name, std::string_view source, ShaderConfig config = {});
 
-	// Default resources every system can fall back to; created by Startup() and released before the Renderer.
+	// Default resources every system can fall back to; created by Startup() and released before the Backend.
 	// e.g. meshes without a material draw with the default material, requests without a shader use the default unlit
 	Ref<ShaderResource>   GetDefaultUnlitShaderResource() const;
 	Ref<ShaderResource>   GetDefaultLitShaderResource() const;
@@ -205,6 +218,16 @@ private:
 	static void BindMethods();
 
 	void OnWindowResized(int width, int height);
+	void RenderViewport(ViewportData* viewport, CameraData* camera);
+	void ResizeViewport(ViewportData* viewport, IntVec2 dimensions);
+	void DestroyViewportResources(ViewportData* viewport);
+	void ClearSceneTargets(ViewportData* viewport);
+	void CopySceneColorToOutput(ViewportData const* viewport);
+	void CopyTextureToBackBuffer(RID colorTexture);
+	void PrepareLightConstants(ViewportData const* viewport);
+	void ExecuteRenderRequest(RenderRequest const& request);
+	RID CreateRenderTargetTexture(char const* name, IntVec2 dimensions);
+	RID CreateDepthStencilTexture(char const* name, IntVec2 dimensions);
 
 	void          PrepareViewportData(ViewportData* viewportData);
 	RenderRequest BuildInstance3DRenderRequest(Instance3D const* instance);
@@ -225,13 +248,21 @@ private:
 		RID            viewport,
 		ViewportData*  viewportData,
 		Vector2 const& parentPosition,
-		AABB2 const*   parentClip = nullptr,
-		TextureFilter parentFilter = TextureFilter::Inherit,
-		TextureRepeat parentRepeat = TextureRepeat::Inherit);
+		AABB2 const*   parentClip   = nullptr,
+		TextureFilter  parentFilter = TextureFilter::Inherit,
+		TextureRepeat  parentRepeat = TextureRepeat::Inherit);
 
 private:
-	Renderer*         m_renderer             = nullptr;
-	bool              m_started              = false;
+	RenderBackend* m_renderBackend = nullptr;
+	Render2D*      m_render2D      = nullptr;
+	Render3D*      m_render3D      = nullptr;
+	bool           m_started       = false;
+
+	RID             m_copyShader                      = RID::Invalid;
+	RID             m_defaultWhiteTexture             = RID::Invalid;
+	RID             m_defaultMagentaTexture           = RID::Invalid;
+	RID             m_defaultNormalTexture            = RID::Invalid;
+	RID             m_defaultSGETexture               = RID::Invalid;
 
 	Ref<ShaderResource>   m_defaultUnlit;
 	Ref<ShaderResource>   m_defaultUI;
@@ -246,13 +277,14 @@ private:
 	RIDOwner<VertexBufferData> m_vertexBufferOwner;
 	RIDOwner<IndexBufferData>  m_indexBufferOwner;
 	RIDOwner<TextureData>      m_textureOwner;
-	RIDOwner<MaterialData> m_materialOwner;
-	RIDOwner<ShaderData> m_shaderOwner;
-	std::map<RID, ObjectID> m_materialSources;
-	std::vector<RID> m_transientMaterials;
-	std::unordered_map<std::string, Ref<ShaderResource>> m_builtinShaderResources;
+	RIDOwner<MaterialData>     m_materialOwner;
+	RIDOwner<ShaderData>       m_shaderOwner;
 	RIDOwner<ScenarioData>     m_scenarioOwner;
 	RIDOwner<Instance3D>       m_instanceOwner;
 	RIDOwner<ViewportData>     m_viewportOwner;
 	RIDOwner<CameraData>       m_cameraOwner;
+
+	std::map<RID, ObjectID>                              m_materialSources;
+	std::vector<RID>                                     m_transientMaterials;
+	std::unordered_map<std::string, Ref<ShaderResource>> m_builtinShaderResources;
 };

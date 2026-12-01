@@ -4,6 +4,8 @@
 #include "MingEngine/Core/Object/Variant.hpp"
 
 class Label;
+class ColorRect;
+class PanelContainer;
 
 class EditorSpinSlider : public Control
 {
@@ -38,25 +40,34 @@ private:
 	void FinishTextEdit(String const& text, LineEdit::EditEndReason reason);
 	void FinishDrag(bool accept);
 	void Layout();
+	void UpdateSlider();
+	void SetSliderPosition(float x);
 	void SetError(std::string const& error);
 
 private:
-	LineEdit*                           m_edit       = nullptr;
-	Label*                              m_errorLabel = nullptr;
-	Variant                             m_value      = Variant(0.f);
+	ColorRect*                          m_sliderTrack    = nullptr;
+	ColorRect*                          m_sliderFill     = nullptr;
+	PanelContainer*                     m_sliderGrabber  = nullptr;
+	PanelContainer*                     m_sliderRing     = nullptr;
+	bool                                m_hovering       = false;
+	LineEdit*                           m_edit           = nullptr;
+	Label*                              m_errorLabel     = nullptr;
+	Variant                             m_value          = Variant(0.f);
 	Variant                             m_original;
 	String                              m_startText;
 	std::string                         m_error;
-	bool                                m_integer      = false;
-	bool                                m_configured   = true;
-	bool                                m_attempt      = false;
-	bool                                m_dragging     = false;
-	bool                                m_finishing    = false;
-	bool                                m_focusPending = false;
-	double                              m_min          = -3.4028234663852886e38;
-	double                              m_max          = 3.4028234663852886e38;
-	double                              m_step         = 0.1;
-	double                              m_distance     = 0.0;
+	bool                                m_hasRange       = false;
+	bool                                m_sliderDragging = false;
+	bool                                m_integer        = false;
+	bool                                m_configured     = true;
+	bool                                m_attempt        = false;
+	bool                                m_dragging       = false;
+	bool                                m_finishing      = false;
+	bool                                m_focusPending   = false;
+	double                              m_min            = -3.4028234663852886e38;
+	double                              m_max            = 3.4028234663852886e38;
+	double                              m_step           = 0.1;
+	double                              m_distance       = 0.0;
 	Vector2                             m_mouseStart;
 	std::function<Variant()>            m_reader;
 	std::function<void(Variant const&)> m_changed;

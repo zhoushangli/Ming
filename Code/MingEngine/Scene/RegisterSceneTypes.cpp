@@ -81,6 +81,11 @@ void RegisterSceneTypes()
 	BIND_ENUM(SamplerMode, BILINEAR_WRAP);
 	BIND_ENUM(SamplerMode, COUNT);
 
+	BIND_ENUM(HorizontalAlignment, Left);
+	BIND_ENUM(HorizontalAlignment, Center);
+	BIND_ENUM(HorizontalAlignment, Right);
+	BIND_ENUM(HorizontalAlignment, Fill);
+
 	BIND_ENUM(TextureFilter, Inherit);
 	BIND_ENUM(TextureFilter, Nearest);
 	BIND_ENUM(TextureFilter, Linear);

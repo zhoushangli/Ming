@@ -33,7 +33,7 @@ Viewport::Viewport()
 
 Viewport::~Viewport()
 {
-	// Viewport GPU resources must be destroyed while Engine and Renderer still exist.
+	// Viewport GPU resources must be destroyed while Engine and RenderServer still exist.
 	g_engine->m_renderServer->ScenarioFree(m_scenarioRID);
 	g_engine->m_renderServer->CanvasLayerFree(m_canvasLayerRID);
 	g_engine->m_renderServer->ViewportFree(m_viewportRID);

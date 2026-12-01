@@ -855,6 +855,8 @@ void VerifyTextResources(App& app, std::filesystem::path const& project, EditorN
 	app.RunFrame();
 	auto* materialField = dynamic_cast<Control*>(FindNamed(inspector.GetContentControl(), "material_override"));
 	Check(materialField != nullptr, "node exposes material override in inspector");
+	materialField = dynamic_cast<Control*>(FindNamed(materialField, "ResourceValue"));
+	Check(materialField != nullptr, "material field exposes its resource drop button");
 	GuiDragData drag{ "file", ObjectID::Invalid, materialPath.GetString() };
 	Check(materialField->CanDropData(Vector2::Zero, drag), "material field accepts compatible file drag");
 	materialField->DropData(Vector2::Zero, drag);
@@ -899,8 +901,26 @@ uniform float scalar = 1.0;
 uniform float2 pair = float2(2.0, 3.0);
 uniform float3 triple = float3(4.0, 5.0, 6.0);
 uniform float4 quad = float4(0.2, 0.4, 0.8, 1.0);
+uniform Texture2D albedo;
 void fragment(inout FragmentContext f) { f.color = quad; }
 )";
+
+void VerifyParameterOrder(Node* inspector)
+{
+	auto* shader = FindNamed(inspector, "shader");
+	Check(shader != nullptr, "material Inspector retains its shader field");
+	auto const& children = shader->GetParent()->GetChildren();
+	auto shaderPosition = std::find(children.begin(), children.end(), shader);
+	for (char const* name : { "Shader Parameters", "Appearance", "Effect" })
+	{
+		if (auto* section = FindNamed(inspector, std::string("InspectorGroup_") + name))
+		{
+			Check(section->GetParent() == shader->GetParent()
+				&& std::find(children.begin(), children.end(), section) > shaderPosition,
+				"shader parameter groups follow the shader field");
+		}
+	}
+}
 
 void VerifyShaderParameters(App& app, std::filesystem::path const& project, EditorNode* editor)
 {
@@ -924,11 +944,18 @@ void VerifyShaderParameters(App& app, std::filesystem::path const& project, Edit
 	uniforms[0].m_defaultValue = 2.f;
 	shader->SetUniforms(uniforms);
 	Check(material->GetShaderParameter("scalar") == Variant(1.f)
-		&& shared->GetShaderParameter("scalar") == Variant(2.f), "default revisions affect only materials without overrides");
+		&& shared->GetShaderParameter("scalar") == Variant(2.f), "default changes affect only materials without overrides");
 	Check(material->SetProperty("shader_parameter/scalar", Variant())
 		&& material->GetShaderParameter("scalar") == Variant(2.f), "clearing override restores the current shader default");
 	Check(!material->SetProperty("shader_parameter/scalar", Vector2(1.f, 2.f)), "dynamic writes reject incompatible types");
 	Check(material->SetProperty("shader_parameter/quad", Vector4(0.3f, 0.5f, 0.7f, 1.f)), "float4 writes through the object property interface");
+	Image(project / "parameter-texture.tga", 255);
+	Check(ResourceImporter::EnsureImported("res://parameter-texture.tga"), "texture uniform fixture imports independently");
+	auto texture = Ref<TextureResource>(ResourceLoader::Load("res://parameter-texture.tga"));
+	Check(texture.IsValid() && material->GetShaderParameter("albedo").GetType() == Variant::Type::ObjectPtr
+		&& material->GetShaderParameter("albedo").As<Object*>() == nullptr, "texture uniform starts as a typed null resource");
+	Check(!material->SetShaderParameter("albedo", Variant::FromRef(shader.Get()))
+		&& material->SetShaderParameter("albedo", Variant::FromRef(texture.Get())), "texture parameter rejects other resources and accepts textures");
 	std::string text;
 	std::string error;
 	Check(ResourceFormatSaverText::Write(material, text, error)
@@ -938,7 +965,21 @@ void VerifyShaderParameters(App& app, std::filesystem::path const& project, Edit
 	Check(ResourceSaver::Save(path, material), "shader parameter resource saves");
 	auto loaded = Ref<ShaderMaterial>(ResourceLoader::LoadUncached(path));
 	Check(loaded.IsValid() && loaded->GetShaderParameter("quad") == material->GetShaderParameter("quad")
-		&& !loaded->HasShaderParameterOverride("scalar"), "resource roundtrip preserves values and override absence");
+		&& !loaded->HasShaderParameterOverride("scalar")
+		&& Ref<TextureResource>(loaded->GetShaderParameter("albedo")) == texture, "resource roundtrip preserves values, texture reference and override absence");
+	std::string incompatible = text;
+	auto reference = incompatible.find("shader_parameter/albedo = ");
+	Check(reference != std::string::npos, "texture override is serialized");
+	incompatible.replace(reference, incompatible.find('\n', reference) - reference, "shader_parameter/albedo = ExtResource(\"1\")");
+	loaded = Ref<ShaderMaterial>(ResourceFormatLoaderText::Parse(incompatible, path, error));
+	Check(loaded.IsValid() && !loaded->HasShaderParameterOverride("albedo"), "saved incompatible resource reference is skipped");
+	Check(material->SetShaderParameter("albedo", Variant::FromRef(nullptr)), "set explicit null texture override");
+	std::string nullTexture;
+	Check(ResourceFormatSaverText::Write(material, nullTexture, error), "explicit null texture serializes");
+	loaded = Ref<ShaderMaterial>(ResourceFormatLoaderText::Parse(nullTexture, path, error));
+	Check(loaded.IsValid() && loaded->HasShaderParameterOverride("albedo")
+		&& loaded->GetShaderParameter("albedo").As<Object*>() == nullptr, "explicit null texture survives roundtrip");
+	Check(material->SetShaderParameter("albedo", Variant::FromRef(texture.Get())), "restore texture fixture");
 	size_t begin = text.find("shader_parameter/quad =");
 	size_t end = text.find('\n', begin);
 	std::string assignment = text.substr(begin, end - begin + 1);
@@ -958,6 +999,21 @@ void VerifyShaderParameters(App& app, std::filesystem::path const& project, Edit
 	inspector.EditResource(material);
 	app.RunFrame();
 	app.RunFrame();
+	VerifyParameterOrder(inspector.GetContentControl());
+	auto* textureField = FindNamed(&inspector, "shader_parameter/albedo");
+	auto* drop = dynamic_cast<Control*>(FindNamed(textureField, "ResourceValue"));
+	Check(drop != nullptr, "Texture2D uniform uses the existing resource editor");
+	GuiDragData textureDrag{ "file", ObjectID::Invalid, "res://parameter-texture.tga" };
+	Check(drop->CanDropData(Vector2::Zero, textureDrag), "texture uniform accepts texture file drops");
+	textureDrag.m_value = "res://parameters.mshader";
+	Check(!drop->CanDropData(Vector2::Zero, textureDrag), "texture uniform rejects shader file drops");
+	Check(material->ClearShaderParameterOverride("albedo"), "clear texture before Inspector drop");
+	textureDrag.m_value = "res://parameter-texture.tga";
+	drop->DropData(Vector2::Zero, textureDrag);
+	Check(Ref<TextureResource>(material->GetShaderParameter("albedo")) == texture, "Inspector drop assigns texture uniform");
+	Check(editor->GetUndoRedo().Undo(material->GetObjectID()) && !material->HasShaderParameterOverride("albedo"), "texture drop undo restores default");
+	Check(editor->GetUndoRedo().Redo(material->GetObjectID())
+		&& Ref<TextureResource>(material->GetShaderParameter("albedo")) == texture, "texture drop redo restores resource reference");
 	std::vector<EditorSpinSlider*> spins;
 	std::function<void(Node*)> collect = [&](Node* node)
 	{
@@ -1063,7 +1119,8 @@ void VerifyShaderParameters(App& app, std::filesystem::path const& project, Edit
 	spin->GuiInput(input);
 	shader->SetUniforms(uniforms);
 	app.RunFrame();
-	Check(!material->HasShaderParameterOverride("scalar"), "shader revisions cancel transient drag overrides");
+	VerifyParameterOrder(inspector.GetContentControl());
+	Check(!material->HasShaderParameterOverride("scalar"), "shader changes cancel transient drag overrides");
 
 	Write(project / "parameters-second.mshader", R"(shader_type spatial;
 uniform float scalar = 2.0;
@@ -1081,7 +1138,8 @@ void fragment(inout FragmentContext f) { f.color = float4(quad, 1.0); }
 		&& history.CommitAction(), "shader replacement records dependent parameter state");
 	app.RunFrame();
 	Check(FindNamed(&inspector, "sampler_mode") == fixedField && FindNamed(&inspector, "shader_parameter/quad") != nullptr,
-		"shader revision rebuilds only dynamic fields");
+		"shader change rebuilds only dynamic fields");
+	VerifyParameterOrder(inspector.GetContentControl());
 	Check(history.Undo(material->GetObjectID()) && material->GetShaderResource() == shader
 		&& material->GetShaderParameter("quad") == Variant(Vector4(0.3f, 0.5f, 0.7f, 1.f)),
 		"undo shader replacement restores removed overrides");
@@ -1102,7 +1160,8 @@ uniform int mode : hint_enum("Normal", "Glow", "Outline") = 0;
 uniform int count : hint_range(0, 16, 1) = 4;
 group_uniforms;
 uniform float strength = 1;
-void fragment(inout FragmentContext f) { f.color = tint * opacity * strength; }
+uniform Texture2D albedo;
+void fragment(inout FragmentContext f) { f.color = tint * opacity * strength * albedo.Sample(BilinearWrapSampler, f.uv); }
 )";
 
 template <typename T>
@@ -1142,11 +1201,96 @@ void VerifyShaderHints(App& app, std::filesystem::path const& directory, EditorN
 	Check(FindNamed(&inspector, "InspectorGroup_Appearance") != nullptr
 		&& FindNamed(&inspector, "InspectorGroup_Effect") != nullptr
 		&& FindNamed(&inspector, "InspectorGroup_Shader Parameters") != nullptr, "shader groups and ungrouped parameters appear");
+	VerifyParameterOrder(inspector.GetContentControl());
 	auto* color = FindControl<ColorPickerButton>(FindNamed(&inspector, "shader_parameter/tint"));
 	auto* option = FindControl<OptionButton>(FindNamed(&inspector, "shader_parameter/mode"));
 	auto* range = FindControl<EditorSpinSlider>(FindNamed(&inspector, "shader_parameter/opacity"));
 	Check(color != nullptr && option != nullptr && range != nullptr && option->GetOptions().size() == 3
 		&& range->GetError().empty(), "hints select configured color, enum and range editors");
+	auto* plain = FindControl<EditorSpinSlider>(FindNamed(&inspector, "shader_parameter/strength"));
+	auto* plainTrack = plain != nullptr ? FindControl<Control>(FindNamed(plain, "RangeTrack")) : nullptr;
+	Check(plainTrack != nullptr && !plainTrack->IsVisible(), "numeric parameters without hint_range retain their plain input");
+	auto* track = FindControl<Control>(FindNamed(range, "RangeTrack"));
+	Check(track != nullptr && track->IsVisible(), "hint_range displays a slider in the numeric field");
+	auto* ring = FindControl<Control>(FindNamed(range, "RangeHoverRing"));
+	range->Notification(Control::Notification_MouseExit);
+	Check(ring != nullptr && !ring->IsVisible(), "slider hover ring is hidden outside the field");
+	Variant const beforeHover = range->GetValue();
+	range->Notification(Control::Notification_MouseEnter);
+	Check(ring->IsVisible() && range->GetValue() == beforeHover, "hover shows the ring without changing the slider value");
+	Check(range->GetLineEdit()->GetThemeStyleBox("hover") == range->GetLineEdit()->GetThemeStyleBox("normal"),
+		"slider hover retains the normal field background");
+	app.RunFrame();
+	CaptureMaterialFrame(*app.GetEngine(), (evidence / "range-hover.ppm").string());
+	range->Notification(Control::Notification_MouseExit);
+	Check(!ring->IsVisible(), "slider hover ring disappears on mouse exit");
+	auto slide = [](EditorSpinSlider* spin, float ratio, bool pressed)
+	{
+		float const scale = std::max(1.f, spin->GetThemeConstant("icon_size", "Button") / 20.f);
+		InputEvent input;
+		input.m_type = InputEventType::MouseButton;
+		input.m_mouseButton = GLFW_MOUSE_BUTTON_LEFT;
+		input.m_pressed = pressed;
+		input.m_position = Vector2(6.f * scale + ratio * (spin->GetSize().x - 12.f * scale), spin->GetLineEdit()->GetSize().y - 3.f * scale);
+		spin->GuiInput(input);
+	};
+	slide(range, 0.503f, true);
+	Check(material->GetShaderParameter("opacity") == Variant(0.5f), "float slider previews values snapped to the range step");
+	InputEvent motion;
+	motion.m_type = InputEventType::MouseMotion;
+	motion.m_position = Vector2(range->GetSize().x + 100.f, range->GetLineEdit()->GetSize().y - 3.f);
+	range->GuiInput(motion);
+	Check(material->GetShaderParameter("opacity") == Variant(1.f), "slider clamps a drag beyond its right endpoint");
+	InputEvent cancel;
+	cancel.m_type = InputEventType::Key;
+	cancel.m_pressed = true;
+	cancel.m_keyCode = GLFW_KEY_ESCAPE;
+	range->GuiInput(cancel);
+	Check(material->GetShaderParameter("opacity") == Variant(0.8f) && !material->HasShaderParameterOverride("opacity"),
+		"slider Escape restores value and override absence");
+	slide(range, 0.f, true);
+	slide(range, 0.f, false);
+	Check(material->GetShaderParameter("opacity") == Variant(0.f) && !range->GetLineEdit()->IsEditing(),
+		"slider click commits the minimum without opening text input");
+	auto& sliderHistory = editor->GetUndoRedo();
+	Check(sliderHistory.Undo(material->GetObjectID()) && material->GetShaderParameter("opacity") == Variant(0.8f)
+		&& !material->HasShaderParameterOverride("opacity"), "one undo restores a complete slider gesture");
+	Check(sliderHistory.Redo(material->GetObjectID()) && material->GetShaderParameter("opacity") == Variant(0.f),
+		"slider edits support redo");
+	Check(sliderHistory.Undo(material->GetObjectID()), "restore float slider before remaining hint checks");
+	range->SetValueNoSignal(material->GetShaderParameter("opacity"));
+	auto* count = FindControl<EditorSpinSlider>(FindNamed(&inspector, "shader_parameter/count"));
+	Check(count != nullptr, "integer range has a numeric editor");
+	slide(count, 0.51f, true);
+	slide(count, 0.51f, false);
+	Check(material->GetShaderParameter("count") == Variant(8), "integer slider preserves integer values and step");
+	Check(sliderHistory.Undo(material->GetObjectID()) && material->GetShaderParameter("count") == Variant(4),
+		"integer slider edit is undoable");
+	count->SetValueNoSignal(material->GetShaderParameter("count"));
+	auto* themeRoot = editor->m_editorUI->GetRootControl();
+	auto const originalTheme = ThemeDatabase::GetThemeContext(themeRoot);
+	auto* split = editor->m_editorUI->GetDockSplit(1);
+	float const originalRatio = split->GetSplitRatio();
+	for (float scale : { 1.f, 1.25f })
+	{
+		ThemeDatabase::SetThemeContext(themeRoot,
+			{ EditorThemeManager::CreateScaledTheme(EditorThemeManager::CreateTheme(), scale) });
+		for (float ratio : { 0.65f, 0.8f })
+		{
+			split->SetSplitRatio(ratio);
+			app.RunFrame();
+			app.RunFrame();
+			Check(track->IsVisible() && track->GetSize().x > 0.f
+				&& track->GetLocalPosition().x >= 0.f
+				&& track->GetLocalPosition().x + track->GetSize().x <= range->GetSize().x,
+				"range slider fits its numeric field at normal and narrow widths and 100/125 percent scales");
+			CaptureMaterialFrame(*app.GetEngine(), (evidence / ("range-" + std::to_string(scale) + "-" + std::to_string(ratio) + ".ppm")).string());
+		}
+	}
+	ThemeDatabase::SetThemeContext(themeRoot, originalTheme);
+	split->SetSplitRatio(originalRatio);
+	app.RunFrame();
+	app.RunFrame();
 	Check(!material->SetShaderParameter("mode", 1.f) && !material->SetShaderParameter("tint", Vector4(1.f, 0.f, 0.f, 1.f)),
 		"hinted parameters retain strict int and Color API types");
 	CaptureMaterialFrame(*app.GetEngine(), (evidence / "hints-inspector.ppm").string());
@@ -1316,7 +1460,41 @@ void VerifyShaderHints(App& app, std::filesystem::path const& directory, EditorN
 	app.RunFrame();
 	app.RunFrame();
 	CaptureMaterialFrame(*app.GetEngine(), (evidence / "hints-wide.ppm").string());
+	Ref<TextureResource> previewTexture(ResourceLoader::Load("res://preview.png"));
+	Check(previewTexture.IsValid(), "PNG fixture loads as a texture resource");
+	inspector.EditResource(previewTexture);
+	app.RunFrame();
+	app.RunFrame();
+	auto* texturePreview = FindControl<Control>(FindNamed(&inspector, "TexturePreview"));
+	Check(texturePreview != nullptr && texturePreview->IsVisibleInHierarchy(), "PNG selection opens an Inspector preview");
+	Check(!inspector.SaveResource(), "imported PNG cannot be saved over its source as a resource");
+	for (float scale : { 1.f, 1.25f })
+	{
+		ThemeDatabase::SetThemeContext(themeRoot,
+			{ EditorThemeManager::CreateScaledTheme(EditorThemeManager::CreateTheme(), scale) });
+		for (float ratio : { 0.65f, 0.8f })
+		{
+			split->SetSplitRatio(ratio);
+			app.RunFrame();
+			app.RunFrame();
+			Check(texturePreview->GetSize().x > 0.f && texturePreview->GetSize().y > 0.f,
+				"PNG preview remains visible at normal and narrow widths and 100/125 percent scales");
+			CaptureMaterialFrame(*app.GetEngine(), (evidence / ("texture-" + std::to_string(scale) + "-" + std::to_string(ratio) + ".ppm")).string());
+		}
+	}
+	ThemeDatabase::SetThemeContext(themeRoot, originalTheme);
+	split->SetSplitRatio(originalRatio);
+	inspector.GoBack();
+	app.RunFrame();
+	app.RunFrame();
+	Check(FindNamed(&inspector, "TexturePreview") == nullptr, "history back removes PNG preview when returning to a material");
+	inspector.GoForward();
+	app.RunFrame();
+	app.RunFrame();
+	Check(FindNamed(&inspector, "TexturePreview") != nullptr, "history forward restores PNG preview");
+
 	std::printf("SHADER_HINTS: PASS checks=%d\n", checks);
+
 }
 
 void PressNestedControl(Control* control)
@@ -1357,6 +1535,8 @@ void NestedInspector(bool preview)
 	Write(directory / "project.ming", R"({"type":"ProjectSettings","version":1,"start_scene_path":"res://main.tscn"})");
 	Write(directory / "main.tscn", "[ming_scene format=1]\n[node name=\"NestedInspector\" type=\"Node3D\" parent=\"\"]\n");
 	Write(directory / "parameters.mshader", hintShaderSource);
+	std::filesystem::copy_file("../Code/MingEngine/Editor/Icons/ImageTexture.png", directory / "preview.png",
+		std::filesystem::copy_options::overwrite_existing);
 	MingRunConfig config;
 	config.mode = MingRunMode::Editor;
 	config.projectPath = directory;
@@ -1369,6 +1549,8 @@ void NestedInspector(bool preview)
 	auto material = CreateRef<ShaderMaterial>();
 	material->SetName("Nested Shader Material With A Long Descriptive Name");
 	material->SetShaderResource(shader);
+	Ref<TextureResource> texture(ResourceLoader::Load("res://preview.png"));
+	Check(texture.IsValid() && material->SetShaderParameter("albedo", Variant(texture)), "nested PNG texture is assigned to the material");
 	VirtualPath path("res://Materials/Nested/MaterialWithALongDescriptiveFilename.tres");
 	Check(ResourceSaver::Save(path, material), "nested material saves");
 	material->SetVirtualPath(path);
@@ -1397,12 +1579,55 @@ void NestedInspector(bool preview)
 	toggleMaterial();
 	Check(nestedMaterial() != nullptr && nestedMaterial()->GetEditedObject() == material->GetObjectID(), "click expands material without changing selection");
 	auto* sub = nestedMaterial();
+	VerifyParameterOrder(sub);
 	Check(panel.GetUndoHistory() == root->GetUndoHistory() && sub->GetUndoHistory() == root->GetUndoHistory(), "nested Inspector inherits root undo history");
 	auto* shaderRow = FindNamed(sub, "shader");
 	PressNestedControl(FindControl<Button>(FindNamed(shaderRow, "ResourceValue")));
 	app.RunFrame();
 	Check(FindControl<EditorInspector>(shaderRow) != nullptr
 		&& FindControl<EditorInspector>(shaderRow)->GetEditedObject() == shader->GetObjectID(), "second resource level expands without tres extension");
+	auto textureRow = [&]() { return FindNamed(sub, "shader_parameter/albedo"); };
+	auto toggleTexture = [&]()
+	{
+		PressNestedControl(FindControl<Button>(FindNamed(textureRow(), "ResourceValue")));
+		app.RunFrame();
+		app.RunFrame();
+	};
+	toggleTexture();
+	auto* textureInspector = FindControl<EditorInspector>(textureRow());
+	auto* texturePreview = FindControl<Control>(FindNamed(textureInspector, "TexturePreview"));
+	Check(textureInspector != nullptr && textureInspector->GetEditedObject() == texture->GetObjectID()
+		&& texturePreview != nullptr && texturePreview->IsVisibleInHierarchy(), "expanded inline texture Inspector displays the PNG preview");
+	Check(root->GetEditedObject() == mesh->GetObjectID() && panel.GetUndoHistory() == root->GetUndoHistory(),
+		"inline image preview preserves node selection and undo ownership");
+	if (!preview)
+	{
+		auto const previewEvidence = directory / "Evidence";
+		std::filesystem::create_directories(previewEvidence);
+		for (float scale : { 1.f, 1.25f })
+		{
+			ThemeDatabase::SetThemeContext(editor->m_editorUI->GetRootControl(),
+				{ EditorThemeManager::CreateScaledTheme(EditorThemeManager::CreateTheme(), scale) });
+			app.RunFrame();
+			static_cast<ScrollContainer*>(root->GetParent()->GetParent())->EnsureControlVisible(texturePreview);
+			app.RunFrame();
+			Check(texturePreview->GetSize().x > 0.f && texturePreview->GetSize().x <= textureInspector->GetSize().x,
+				"inline PNG preview fits the nested Inspector at 100/125 percent scales");
+			CaptureMaterialFrame(*app.GetEngine(), (previewEvidence / ("texture-" + std::to_string(scale) + ".ppm")).string());
+		}
+		ThemeDatabase::SetThemeContext(editor->m_editorUI->GetRootControl(),
+			{ EditorThemeManager::CreateScaledTheme(EditorThemeManager::CreateTheme(), 1.f) });
+		toggleTexture();
+		Check(FindControl<EditorInspector>(textureRow()) == nullptr, "collapsing the texture removes its preview Inspector");
+		toggleTexture();
+		Check(FindNamed(textureRow(), "TexturePreview") != nullptr, "reopening the texture restores its preview");
+		material->ClearShaderParameterOverride("albedo");
+		app.RunFrame();
+		Check(FindControl<EditorInspector>(textureRow()) == nullptr, "clearing the texture removes the inline preview");
+		material->SetShaderParameter("albedo", Variant(texture));
+		app.RunFrame();
+		Check(FindNamed(textureRow(), "TexturePreview") != nullptr, "reassigning the texture restores the expanded preview");
+	}
 	if (preview)
 	{
 		app.RunMainLoop();
@@ -1416,6 +1641,48 @@ void NestedInspector(bool preview)
 	focus.m_type = InputEventType::WindowFocus;
 	focus.m_focused = true;
 	viewport->ProcessInputEvent(focus);
+	auto openResourceContext = [&](Button* button)
+	{
+		Check(button != nullptr, "resource context target exists");
+		InputEvent input;
+		input.m_type = InputEventType::MouseButton;
+		input.m_mouseButton = GLFW_MOUSE_BUTTON_RIGHT;
+		input.m_position = button->GetSize() * 0.5f;
+		input.m_pressed = true;
+		Check(button->GuiInput(input), "resource consumes right click");
+		app.RunFrame();
+	};
+	openResourceContext(FindControl<Button>(FindNamed(materialRow(), "ResourceValue")));
+	Check(FindButton(viewport->GetGuiPopup(), "Edit") != nullptr
+		&& FindButton(viewport->GetGuiPopup(), "Show in FileSystem") != nullptr,
+		"right click opens the complete resource menu");
+	Choose(viewport, "Show in FileSystem");
+	app.RunFrame();
+	auto& files = editor->m_editorUI->GetPanel<FileSystemPanel>();
+	Check(files.GetDirectory() == path.GetParent() && files.GetSelectedVirtualPath() == path
+		&& root->GetEditedObject() == mesh->GetObjectID() && nestedMaterial() == sub,
+		"locating a material selects its file and preserves the Inspector");
+	openResourceContext(FindControl<Button>(FindNamed(textureRow(), "ResourceValue")));
+	Choose(viewport, "Show in FileSystem");
+	app.RunFrame();
+	Check(files.GetSelectedVirtualPath() == VirtualPath("res://preview.png"),
+		"locating an imported texture selects its original source file");
+	PressNestedControl(FindControl<Button>(FindNamed(materialRow(), "ResourceMenu")));
+	Check(FindButton(viewport->GetGuiPopup(), "Show in FileSystem") != nullptr,
+		"dropdown shares the resource context menu");
+	Choose(viewport, "Show in FileSystem");
+	app.RunFrame();
+	material->SetVirtualPath({});
+	openResourceContext(FindControl<Button>(FindNamed(materialRow(), "ResourceValue")));
+	Check(FindButton(viewport->GetGuiPopup(), "Show in FileSystem")->IsDisabled(),
+		"unsaved resource cannot be located");
+	static_cast<PopupPanel*>(viewport->GetGuiPopup())->Close();
+	material->SetVirtualPath(path);
+	openResourceContext(FindControl<Button>(FindNamed(FindNamed(root, "script"), "ScriptResource")));
+	Check(FindButton(viewport->GetGuiPopup(), "New Script...") != nullptr
+		&& FindButton(viewport->GetGuiPopup(), "Show in FileSystem")->IsDisabled(),
+		"empty script shares the context menu and disables file location");
+	static_cast<PopupPanel*>(viewport->GetGuiPopup())->Close();
 	auto history = panel.GetUndoHistory();
 	auto* opacity = FindControl<EditorSpinSlider>(FindNamed(sub, "shader_parameter/opacity"));
 	Check(opacity != nullptr, "nested dynamic numeric parameter exists");
@@ -1609,6 +1876,9 @@ void PreviewShaderParameters(bool verifyHints = false)
 	Write(directory / "project.ming", R"({"type":"ProjectSettings","version":1,"start_scene_path":"res://main.tscn"})");
 	Write(directory / "main.tscn", "[ming_scene format=1]\n[node name=\"ShaderParameters\" type=\"Node3D\" parent=\"\"]\n");
 	Write(directory / "parameters.mshader", hintShaderSource);
+	Image(directory / "albedo.tga", 255);
+	std::filesystem::copy_file("../Code/MingEngine/Editor/Icons/ImageTexture.png", directory / "preview.png",
+		std::filesystem::copy_options::overwrite_existing);
 	MingRunConfig config;
 	config.mode = MingRunMode::Editor;
 	config.projectPath = directory;
@@ -1850,8 +2120,135 @@ void Verify(bool resourcesOnly = false)
 }
 }
 
+void VerifyGalleryFolder(App& app, EditorNode* editor)
+{
+	auto& files = editor->m_editorUI->GetPanel<FileSystemPanel>();
+	files.NavigateTo(VirtualPath("res://"));
+	files.SelectPath(VirtualPath("res://Materials"));
+	app.RunFrame();
+	app.RunFrame();
+	auto* tree = files.GetTree();
+	uint64_t const folder = tree->GetSelected();
+	Check(folder != 0 && files.GetSelectedVirtualPath() == VirtualPath("res://Materials"), "gallery folder is selected");
+	tree->SetCollapsed(folder, true);
+	auto doubleClick = [&]()
+	{
+		InputEvent input;
+		input.m_type = InputEventType::MouseButton;
+		input.m_mouseButton = GLFW_MOUSE_BUTTON_LEFT;
+		input.m_position = tree->GetItemRect(folder).GetCenter();
+		for (int i = 0; i < 2; ++i)
+		{
+			input.m_pressed = true;
+			tree->GuiInput(input);
+			input.m_pressed = false;
+			tree->GuiInput(input);
+		}
+	};
+	doubleClick();
+	Check(!tree->IsCollapsed(folder) && files.GetDirectory() == VirtualPath("res://"), "folder double click expands without navigating");
+	std::this_thread::sleep_for(std::chrono::milliseconds(360));
+	doubleClick();
+	Check(tree->IsCollapsed(folder) && files.GetDirectory() == VirtualPath("res://"), "folder double click collapses without navigating");
+	InputEvent enter;
+	enter.m_type = InputEventType::Key;
+	enter.m_keyCode = GLFW_KEY_ENTER;
+	enter.m_pressed = true;
+	tree->GuiInput(enter);
+	Check(!tree->IsCollapsed(folder) && files.GetDirectory() == VirtualPath("res://"), "folder Enter toggles expansion without navigating");
+}
+
+void VerifyShaderGallery(std::filesystem::path const& project, bool game, bool openShader)
+{
+	std::filesystem::current_path(GetExecutableDirectory());
+	MingRunConfig config;
+	config.mode = game ? MingRunMode::Game : MingRunMode::Editor;
+	config.projectPath = project;
+	App app(config);
+	app.Startup();
+	Check(!app.IsQuitting(), "ShaderTest project starts");
+	glfwHideWindow(app.GetEngine()->m_windowSystem->GetGLFWWindow());
+	auto* editor = game ? nullptr : EditorNode::Get();
+	if (editor != nullptr)
+	{
+		Wait(app, [editor]() { return editor->HasScene() && !editor->IsCheckingProject(); }, "ShaderTest project imports and opens");
+	}
+	for (int i = 0; i < 4; ++i)
+	{
+		app.RunFrame();
+	}
+	auto* scene = app.GetEngine()->m_sceneSystem->GetSceneTree()->GetScene();
+	Check(scene != nullptr, "saved gallery main scene exists");
+	auto* samples = scene->FindChildByName("Samples");
+	Check(samples != nullptr && samples->GetChildren().size() == 24, "all 24 sample groups load from the saved scene");
+	for (auto* sample : samples->GetChildren())
+	{
+		auto* mesh = dynamic_cast<MeshInstance3D*>(sample->FindChildByName("Mesh"));
+		Check(mesh != nullptr && mesh->GetMeshResource().IsValid() && mesh->GetMaterialOverride().IsValid()
+			&& mesh->GetMeshResource()->GetVirtualPath().IsValid() && mesh->GetMaterialOverride()->GetVirtualPath().IsValid(),
+			"sample mesh and material are persistent external resources");
+	}
+	auto* captions = scene->FindChildByName("Captions");
+	Check(captions != nullptr && captions->GetChildren().size() == 24, "all UI captions are scene nodes");
+	for (auto* child : captions->GetChildren())
+	{
+		auto* label = dynamic_cast<Label*>(child);
+		Check(label != nullptr && !label->GetText().IsEmpty() && label->GetProperty("text") == Variant(label->GetText())
+			&& label->GetProperty("size").GetType() == Variant::Type::Vector2, "Label text and Control layout are reflected scene properties");
+	}
+	auto textureA = Ref<ShaderMaterial>(ResourceLoader::Load("res://Materials/TexturePointClamp.tres"));
+	auto textureB = Ref<ShaderMaterial>(ResourceLoader::Load("res://Materials/TextureBilinearWrap.tres"));
+	Check(textureA.IsValid() && textureB.IsValid() && textureA->GetShaderResource() == textureB->GetShaderResource()
+		&& textureA->GetShaderParameter("sampling") == Variant(0) && textureB->GetShaderParameter("sampling") == Variant(3)
+		&& Ref<TextureResource>(textureA->GetShaderParameter("albedo")).IsValid(), "saved texture materials share shader and preserve independent parameters");
+	auto focused = Ref<PackedScene>(ResourceLoader::Load("res://Scenes/TextureUniforms.tscn"));
+	Check(focused.IsValid(), "focused texture uniform scene loads independently");
+	auto* focusedRoot = focused->Instantiate();
+	Check(focusedRoot != nullptr && focusedRoot->FindChildByName("Samples")->GetChildren().size() == 4
+		&& focusedRoot->FindChildByName("Captions")->GetChildren().size() == 4, "focused scene contains meshes and UI before running");
+	MemDelete(focusedRoot);
+	auto packed = CreateRef<PackedScene>();
+	std::string saved;
+	std::string error;
+	Check(packed->Pack(scene) && ResourceFormatSaverText::Write(packed, saved, error)
+		&& saved.find("text = ") != std::string::npos && saved.find("size = Vector2(") != std::string::npos,
+		"gallery scene with native UI serializes through the existing saver");
+	if (editor != nullptr)
+	{
+		VerifyGalleryFolder(app, editor);
+		editor->GetSelection().SetSelected(samples->GetChildren()[20]->GetChildren().back()->GetObjectID());
+		app.RunFrame();
+		app.RunFrame();
+		editor->m_editorUI->GetPanel<InspectorPanel>().EditResource(textureA);
+		app.RunFrame();
+		VerifyParameterOrder(editor->m_editorUI->GetPanel<InspectorPanel>().GetContentControl());
+		if (openShader)
+		{
+			Check(editor->OpenInVSCode(VirtualPath("res://Shaders/Valid/Textures.mshader")), "gallery shader opens with its project in VS Code");
+		}
+	}
+	auto evidence = std::filesystem::absolute("../Temporary/ShaderGalleryEvidence");
+	std::filesystem::create_directories(evidence);
+	CaptureMaterialFrame(*app.GetEngine(), (evidence / (game ? "game.ppm" : "editor.ppm")).string());
+	app.Shutdown();
+	std::printf("SHADER_GALLERY: PASS %s checks=%d\n", game ? "game" : "editor", checks);
+}
+
 int wmain(int argc, wchar_t** argv)
 {
+	if (argc >= 4 && std::wstring(argv[1]) == L"--verify-shader-gallery")
+	{
+		try
+		{
+			VerifyShaderGallery(std::filesystem::absolute(argv[2]), std::wstring(argv[3]) == L"game", argc == 5);
+			return 0;
+		}
+		catch (std::exception const& exception)
+		{
+			std::fprintf(stderr, "SHADER_GALLERY: FAIL %s\n", exception.what());
+			return 1;
+		}
+	}
 
 	if ((argc == 1 && std::filesystem::path(argv[0]).filename() == L"NestedInspectorPreview.exe")
 		|| (argc == 2 && (std::wstring(argv[1]) == L"--verify-nested-inspector" || std::wstring(argv[1]) == L"--preview-nested-inspector")))

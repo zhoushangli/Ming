@@ -8,6 +8,16 @@
 #include <cstdint>
 #include <string>
 
+enum class RenderRequestPass
+{
+	Skybox,
+	Opaque,
+	Transparent,
+	EditorOverlay,
+	UI,
+	Count
+};
+
 enum class BlendMode
 {
 	ALPHA,

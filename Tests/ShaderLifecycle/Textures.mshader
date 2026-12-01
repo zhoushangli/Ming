@@ -1,0 +1,16 @@
+shader_type spatial;
+render_mode cull_disabled;
+
+uniform Texture2D albedo;
+uniform float strength : hint_range(0, 1) = 1;
+uniform Texture2D detail;
+
+void vertex(inout VertexContext v)
+{
+    v.uv = v.modelPosition.xy * 0.5 + 0.5;
+}
+
+void fragment(inout FragmentContext f)
+{
+    f.color = albedo.Sample(PointWrapSampler, f.uv * 4) * detail.Sample(BilinearClampSampler, f.uv) * strength;
+}

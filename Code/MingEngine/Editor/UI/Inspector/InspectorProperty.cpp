@@ -32,6 +32,39 @@
 #include <cctype>
 #include <cmath>
 
+namespace
+{
+class InspectorResourceButton final : public Button
+{
+public:
+	explicit InspectorResourceButton(std::function<void(Vector2)> menu) : m_menu(std::move(menu)) {}
+
+	bool GuiInput(InputEvent const& event) override
+	{
+		switch (event.m_type)
+		{
+		case InputEventType::MouseButton:
+			if (!IsDisabled() && event.m_mouseButton == GLFW_MOUSE_BUTTON_RIGHT && IsPointInside(event.m_position))
+			{
+				if (event.m_pressed)
+				{
+					m_menu(GetGlobalPosition() + event.m_position);
+				}
+				return true;
+			}
+			break;
+		default:
+			break;
+		}
+
+		return Button::GuiInput(event);
+	}
+
+private:
+	std::function<void(Vector2)> m_menu;
+};
+}
+
 InspectorProperty::InspectorProperty(PropertyInfo info, std::string labelId, ValueChangedCallback changed)
 	: m_info(std::move(info)), m_labelId(std::move(labelId)), m_onValueChanged(std::move(changed))
 {
@@ -507,7 +540,7 @@ void InspectorProperty::BuildResource()
 	row->SetHorizontalSizeFlags(Control::Size_ExpandFill);
 	row->SetSeparation(0.f);
 	m_fields->AddNode(row);
-	m_resourceButton = MemNew<Button>();
+	m_resourceButton = MemNew<InspectorResourceButton>([this](Vector2 position) { ShowResourceMenu(m_resourceButton, position); });
 	m_resourceButton->SetThemeTypeVariation("EditorScriptButton");
 	m_resourceButton->SetName(m_info.m_name == "script" ? "ScriptResource" : "ResourceValue");
 	m_resourceButton->SetClipText(true);
@@ -588,7 +621,10 @@ void InspectorProperty::BuildResource()
 	m_resourceMenu->SetThemeTypeVariation("EditorScriptMenu");
 	m_resourceMenu->SetName(m_info.m_name == "script" ? "ScriptMenu" : "ResourceMenu");
 	m_resourceMenu->SetIcon(m_root->GetThemeIcon("Dropdown", "EditorIcons"));
-	m_resourceMenu->SetPressedCallback([this]() { ShowResourceMenu(); });
+	m_resourceMenu->SetPressedCallback([this]()
+	{
+		ShowResourceMenu(m_resourceMenu, m_resourceMenu->GetGlobalPosition() + Vector2(0.f, m_resourceMenu->GetSize().y));
+	});
 	row->AddNode(m_resourceMenu);
 	if (EditorNode::Get() != nullptr && EditorNode::Get()->m_editorUI->GetRootControl() != nullptr)
 	{
@@ -613,7 +649,7 @@ void InspectorProperty::ResourcePressed()
 	{
 		if (m_info.m_name == "script")
 		{
-			EditorNode::Get()->OpenCSharpScript(resource->GetVirtualPath());
+			EditorNode::Get()->OpenInVSCode(resource->GetVirtualPath());
 		}
 		else
 		{
@@ -622,7 +658,7 @@ void InspectorProperty::ResourcePressed()
 	}
 }
 
-void InspectorProperty::ShowResourceMenu()
+void InspectorProperty::ShowResourceMenu(Control* source, Vector2 position)
 {
 	EditorUI* ui = EditorNode::Get()->m_editorUI;
 	Ref<Resource> resource(ReadValue());
@@ -655,7 +691,7 @@ void InspectorProperty::ShowResourceMenu()
 			{
 				if (resource.IsValid())
 				{
-					EditorNode::Get()->OpenCSharpScript(resource->GetVirtualPath());
+					EditorNode::Get()->OpenInVSCode(resource->GetVirtualPath());
 				}
 			} },
 		{ "Clear", [changed]()
@@ -691,17 +727,6 @@ void InspectorProperty::ShowResourceMenu()
 			} });
 		items.push_back({ "Edit", [ui, resource]() { ui->GetPanel<InspectorPanel>().EditResource(resource); } });
 		items.back().m_enabled = resource.IsValid();
-		items.push_back({ "Locate", [ui, resource]()
-			{
-				if (resource.IsValid())
-				{
-					auto& files = ui->GetPanel<FileSystemPanel>();
-					VirtualPath const& path = resource->GetSourceFilePath().IsValid() ? resource->GetSourceFilePath() : resource->GetVirtualPath();
-					files.NavigateTo(path.GetParent());
-					files.SelectPath(path);
-				}
-			} });
-		items.back().m_enabled = resource.IsValid() && (resource->GetSourceFilePath().IsValid() || resource->GetVirtualPath().IsValid());
 		if (ClassDatabase::IsSubclassOf(m_info.m_hintData, "MaterialResource"))
 		{
 			items.push_back({ "New Material...", [ui, changed]()
@@ -745,7 +770,19 @@ void InspectorProperty::ShowResourceMenu()
 		}
 	}
 
-	ui->ShowMenu(m_resourceMenu, m_resourceMenu->GetGlobalPosition() + Vector2(0.f, m_resourceMenu->GetSize().y), items);
+	VirtualPath const path = resource.IsValid()
+		? (resource->GetSourceFilePath().IsValid() ? resource->GetSourceFilePath() : resource->GetVirtualPath()) : VirtualPath();
+	items.push_back({ "Show in FileSystem", [ui, path]()
+		{
+			if (path.IsValid())
+			{
+				auto& files = ui->GetPanel<FileSystemPanel>();
+				files.NavigateTo(path.GetParent());
+				files.SelectPath(path);
+			}
+		} });
+	items.back().m_enabled = path.IsValid();
+	ui->ShowMenu(source, position, items);
 }
 
 void InspectorProperty::BuildText(bool resource)

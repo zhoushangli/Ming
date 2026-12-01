@@ -14,9 +14,121 @@
 #include "MingEngine/Editor/UI/EditorIcons.hpp"
 #include "MingEngine/Engine/Application/Engine.hpp"
 #include "MingEngine/Editor/UI/Popup/EditorPopupUtils.hpp"
+#include "MingEngine/Core/Object/Callable.hpp"
+#include "MingEngine/Core/Object/ClassDatabase.hpp"
 #include <algorithm>
 #include <cctype>
 #include <map>
+#include <cstdio>
+
+namespace
+{
+class InspectorTexturePreview final : public Control
+{
+	MCLASS(InspectorTexturePreview, Control);
+
+public:
+	InspectorTexturePreview()
+	{
+		SetMouseFilter(MouseFilter::Ignore);
+		SetClipContents(true);
+		SetTextureFilter(TextureFilter::Nearest);
+		m_metadata = MemNew<PanelContainer>();
+		m_metadata->SetMouseFilter(MouseFilter::Ignore);
+		AddNode(m_metadata);
+		m_label = MemNew<Label>();
+		m_label->SetHorizontalAlignment(HorizontalAlignment::Right);
+		m_metadata->AddNode(m_label);
+	}
+
+	void SetTexture(Ref<TextureResource> const& texture)
+	{
+		bool const changed = m_texture != texture;
+		m_texture = texture;
+		if (!texture.IsValid())
+		{
+			return;
+		}
+		IntVec2 const size = texture->GetDimensions();
+		char text[160];
+		std::snprintf(text, sizeof(text), "%d x %d RGBA8\nNo Mipmaps\nMemory: %.2f KiB", size.x, size.y,
+			static_cast<double>(texture->GetImage().IsValid() ? texture->GetImage()->GetDataSize() : 0) / 1024.0);
+		bool const metadataChanged = m_label->GetText() != String(text);
+		m_label->SetText(text);
+		float const scale = std::max(1.f, GetThemeConstant("icon_size", "Button") / 20.f);
+		SetCustomMinimumSize(Vector2(0.f, 240.f * scale));
+		if (changed || metadataChanged)
+		{
+			QueueRedraw();
+		}
+	}
+
+protected:
+	static void BindMethods() {}
+
+	void OnNotification(int notification)
+	{
+		switch (notification)
+		{
+		case Notification_Draw:
+		{
+			DrawRect(GetLocalRect(), GetThemeStyleBox("panel", "PanelContainer")->GetBackgroundColor());
+			if (!m_texture.IsValid() || m_texture->IsEmpty())
+			{
+				break;
+			}
+
+			Vector2 const dimensions = static_cast<Vector2>(m_texture->GetDimensions());
+			float const ratio = std::min(GetSize().x / dimensions.x, GetSize().y / dimensions.y);
+			Vector2 const size = dimensions * ratio;
+			Vector2 const offset = (GetSize() - size) * 0.5f;
+			float const scale = std::max(1.f, GetThemeConstant("icon_size", "Button") / 20.f);
+			float const cell = 8.f * scale;
+			Color const dark = GetThemeStyleBox("normal", "LineEdit")->GetBackgroundColor();
+			Color const light = GetThemeStyleBox("normal", "LineEdit")->GetBorderColor();
+			for (int row = 0; row * cell < size.y; ++row)
+			{
+				for (int column = 0; column * cell < size.x; ++column)
+				{
+					Vector2 const start(column * cell, row * cell);
+					Vector2 const end(std::min(start.x + cell, size.x), std::min(start.y + cell, size.y));
+					DrawRect(AABB2(offset + start, offset + end), (row + column) % 2 == 0 ? dark : light);
+				}
+			}
+			DrawTextureRect(m_texture, Rect2{ offset, size });
+			Vector2 const metadataSize = m_metadata->GetCombinedMinimumSize();
+			m_metadata->SetPosition(Vector2(std::max(0.f, GetSize().x - metadataSize.x - 4.f * scale),
+				std::max(0.f, GetSize().y - metadataSize.y - 4.f * scale)));
+			m_metadata->UpdateSize(Vector2(std::min(metadataSize.x, GetSize().x), metadataSize.y));
+			break;
+		}
+		case Notification_Resized:
+		case Notification_ThemeChanged:
+			QueueRedraw();
+			break;
+		}
+	}
+
+private:
+	Ref<TextureResource> m_texture;
+	PanelContainer* m_metadata = nullptr;
+	Label* m_label = nullptr;
+};
+}
+
+void EditorInspector::BindMethods()
+{
+	ClassDatabase::BindMethod("OnPropertyListChanged", &EditorInspector::OnPropertyListChanged, {});
+}
+
+void EditorInspector::OnPropertyListChanged()
+{
+	m_propertyListChanged = true;
+	if (m_propertyEdit.m_target.IsValid())
+	{
+		m_propertyEdit.m_invalidated = true;
+	}
+}
 
 EditorInspector::EditorInspector()
 {
@@ -53,7 +165,19 @@ void EditorInspector::Edit(ObjectID target, EditorUIContext const& context, Obje
 	m_resource = Ref<Resource>(dynamic_cast<Resource*>(GetTarget(target)));
 	if (auto* object = GetTarget(target))
 	{
-		m_propertyListRevision = object->GetPropertyListRevision();
+		object->Connect("property_list_changed", Callable(this, "OnPropertyListChanged"));
+		Ref<TextureResource> texture(m_resource);
+		if (texture.IsValid())
+		{
+			auto* notice = EditorPopupUtils::AddLabel(this, "Imported image data is read-only.", "EditorStatusLabel");
+			notice->SetHorizontalAlignment(HorizontalAlignment::Center);
+			notice->SetClipText(true);
+			auto* preview = MemNew<InspectorTexturePreview>();
+			preview->SetName("TexturePreview");
+			AddNode(preview);
+			preview->SetTexture(texture);
+			m_texturePreview = preview;
+		}
 		BuildInheritanceChain(object->GetClassName());
 		RebuildProperties();
 	}
@@ -69,11 +193,15 @@ void EditorInspector::Refresh()
 		return;
 	}
 
-	if (object->GetPropertyListRevision() != m_propertyListRevision)
+	if (m_propertyListChanged)
 	{
 		EndPropertyEdit(false);
-		m_propertyListRevision = object->GetPropertyListRevision();
+		m_propertyListChanged = false;
 		RebuildProperties(true);
+	}
+	if (m_texturePreview != nullptr)
+	{
+		static_cast<InspectorTexturePreview*>(m_texturePreview)->SetTexture(Ref<TextureResource>(m_resource));
 	}
 	RefreshValues();
 	FilterProperties();
@@ -165,6 +293,11 @@ void EditorInspector::OnNotification(int notification)
 
 void EditorInspector::ClearProperties()
 {
+	if (auto* object = ObjectDatabase::GetInstance<Object>(m_cachedObjectID))
+	{
+		object->Disconnect("property_list_changed", Callable(this, "OnPropertyListChanged"));
+	}
+	m_propertyListChanged = false;
 	EndPropertyEdit(false);
 	m_cachedObjectID = ObjectID::Invalid;
 	if (GetViewport() != nullptr)
@@ -180,6 +313,7 @@ void EditorInspector::ClearProperties()
 	}
 
 	m_propertyGroups.clear();
+	m_texturePreview = nullptr;
 	for (auto* child : GetChildren())
 	{
 		child->SetName("RetiredProperties");
@@ -212,7 +346,7 @@ void EditorInspector::RefreshValues()
 		Object* target = GetTarget(m_propertyEdit.m_target);
 		if (target == nullptr
 			|| target->GetProperty(m_propertyEdit.m_name) != m_propertyEdit.m_last
-			|| target->GetPropertyListRevision() != m_propertyEdit.m_revision)
+			|| m_propertyEdit.m_invalidated)
 		{
 			EndPropertyEdit(false);
 		}
@@ -627,6 +761,33 @@ void EditorInspector::RebuildProperties(bool dynamicOnly)
 		}
 	}
 
+	if (node->GetClassName() == "ShaderMaterial")
+	{
+		for (auto const& group : m_propertyGroups)
+		{
+			if (group.m_className != "ShaderMaterial")
+			{
+				continue;
+			}
+			auto shader = std::find_if(group.m_properties.begin(), group.m_properties.end(),
+				[](PropertyEntry const& entry) { return entry.m_name == "shader"; });
+			if (shader == group.m_properties.end())
+			{
+				continue;
+			}
+			auto const& children = GetChildren();
+			auto field = std::find(children.begin(), children.end(), shader->m_property->GetControl());
+			int position = static_cast<int>(std::distance(children.begin(), field)) + 1;
+			for (auto const& section : group.m_sections)
+			{
+				if (section.m_dynamic)
+				{
+					MoveChild(section.m_root, position++);
+				}
+			}
+		}
+	}
+
 	RefreshValues();
 	FilterProperties();
 }
@@ -710,7 +871,7 @@ void EditorInspector::BeginPropertyEdit(
 {
 	EndPropertyEdit(false);
 	Object* target = GetTarget(id);
-	if (id != m_cachedObjectID || target == nullptr || !m_history.IsValid())
+	if (id != m_cachedObjectID || target == nullptr || !m_history.IsValid() || m_propertyListChanged)
 	{
 		field->EndEditing();
 		return;
@@ -722,7 +883,6 @@ void EditorInspector::BeginPropertyEdit(
 	m_propertyEdit.m_field    = field;
 	m_propertyEdit.m_original = target->GetProperty(name);
 	m_propertyEdit.m_originalState = target->GetPropertyState(name);
-	m_propertyEdit.m_revision = target->GetPropertyListRevision();
 	m_propertyEdit.m_last     = m_propertyEdit.m_original;
 }
 
@@ -732,7 +892,7 @@ void EditorInspector::PreviewPropertyValue(Variant const& value)
 	if (target == nullptr || value.GetType() != m_propertyEdit.m_original.GetType()
 		|| m_propertyEdit.m_target != m_cachedObjectID
 		|| target->GetProperty(m_propertyEdit.m_name) != m_propertyEdit.m_last
-			|| target->GetPropertyListRevision() != m_propertyEdit.m_revision)
+			|| m_propertyEdit.m_invalidated)
 	{
 		EndPropertyEdit(false);
 		return;
@@ -765,13 +925,17 @@ void EditorInspector::EndPropertyEdit(bool accept)
 		Variant const actual = target->GetProperty(edit.m_name);
 		if (actual == edit.m_last)
 		{
-			if (accept && m_history == edit.m_scene && target->GetPropertyListRevision() == edit.m_revision)
+			if (accept && m_history == edit.m_scene && !edit.m_invalidated)
 			{
 				CommitValue(edit.m_name, edit.m_target, target->GetPropertyState(edit.m_name), &edit.m_originalState);
 			}
 			else
 			{
-				target->SetProperty(edit.m_name, edit.m_originalState);
+				PropertyInfo property;
+				if (target->FindProperty(edit.m_name, property) && property.m_type == edit.m_original.GetType())
+				{
+					target->SetProperty(edit.m_name, edit.m_originalState);
+				}
 			}
 		}
 	}

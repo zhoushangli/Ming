@@ -18,7 +18,6 @@ public:
 
 	Variant GetPropertyState(std::string const& name) override;
 	bool GetPropertyDefault(std::string const& name, Variant& value) override;
-	uint64_t GetPropertyListRevision() override;
 
 	void SetSamplerMode(SamplerMode value) { MaterialResource::SetSamplerMode(value); }
 	SamplerMode GetSamplerMode() const { return m_samplerMode; }
@@ -29,8 +28,4 @@ protected:
 	bool GetDynamicProperty(std::string const& name, Variant& value) override;
 	bool SetDynamicProperty(std::string const& name, Variant const& value) override;
 
-private:
-	Ref<ShaderResource> m_propertyShader;
-	uint64_t m_propertyShaderRevision = 0;
-	uint64_t m_propertyListRevision = 0;
 };

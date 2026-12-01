@@ -899,7 +899,7 @@
   "tone": "tn",
   "abstract": false
  },
- "Shader": {
+ "ShaderResource": {
   "family": "脚本和文件",
   "tone": "tn",
   "abstract": false

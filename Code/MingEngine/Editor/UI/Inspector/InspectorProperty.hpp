@@ -57,7 +57,7 @@ protected:
 	void           BuildText(bool resource = false);
 	void           BuildResource();
 	virtual void   ResourcePressed();
-	void           ShowResourceMenu();
+	void           ShowResourceMenu(Control* source, Vector2 position);
 	void           BuildBool();
 	void           BuildEnum();
 	void           EmitValueChanged(Variant const& value);

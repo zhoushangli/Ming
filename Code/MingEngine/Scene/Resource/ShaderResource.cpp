@@ -6,7 +6,10 @@
 
 ShaderResource::~ShaderResource()
 {
-	SetShaderRID(RID::Invalid);
+	if (g_engine != nullptr && g_engine->m_renderServer != nullptr)
+	{
+		g_engine->m_renderServer->ShaderFree(m_shaderRID);
+	}
 }
 
 bool ShaderResource::MoveFrom(Resource&& other)
@@ -33,11 +36,15 @@ bool ShaderResource::MoveFrom(Resource&& other)
 	}
 	else
 	{
-		SetShaderRID(otherShader->m_shaderRID);
+		if (server != nullptr)
+		{
+			server->ShaderFree(m_shaderRID);
+		}
+		m_shaderRID = otherShader->m_shaderRID;
 		otherShader->m_shaderRID = RID::Invalid;
 	}
 	m_uniforms = std::move(otherShader->m_uniforms);
-	++m_revision;
+	EmitChanged();
 
 	return true;
 }
@@ -60,7 +67,7 @@ void ShaderResource::SetUniforms(std::vector<MShaderUniform> uniforms)
 	}
 
 	m_uniforms = std::move(uniforms);
-	++m_revision;
+	EmitChanged();
 }
 
 void ShaderResource::SetShaderRID(RID shader)
@@ -74,5 +81,5 @@ void ShaderResource::SetShaderRID(RID shader)
 		g_engine->m_renderServer->ShaderFree(m_shaderRID);
 	}
 	m_shaderRID = shader;
-	++m_revision;
+	EmitChanged();
 }

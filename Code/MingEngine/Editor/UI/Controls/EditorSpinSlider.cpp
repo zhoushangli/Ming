@@ -2,6 +2,8 @@
 
 #include "MingEngine/Scene/GUI/SpinBox.hpp"
 #include "MingEngine/Scene/GUI/Label.hpp"
+#include "MingEngine/Scene/GUI/ColorRect.hpp"
+#include "MingEngine/Scene/GUI/PanelContainer.hpp"
 #include "MingEngine/Scene/Core/Viewport.hpp"
 #include "MingEngine/Engine/Application/Engine.hpp"
 #include "MingEngine/Engine/Input/InputSystem.hpp"
@@ -20,6 +22,10 @@ EditorSpinSlider::EditorSpinSlider()
 	m_edit = MemNew<LineEdit>();
 	m_edit->SetMinimumCharacterWidth(1);
 	m_edit->SetThemeTypeVariation("EditorPropertyEdit");
+	m_edit->AddThemeChangedCallback([edit = m_edit]()
+	{
+		edit->AddThemeStyleBoxOverride("hover", edit->GetThemeStyleBox("normal"));
+	});
 	m_edit->SetFocusMode(FocusMode::None);
 	m_edit->SetMouseFilter(MouseFilter::Ignore);
 	AddNode(m_edit);
@@ -34,6 +40,21 @@ EditorSpinSlider::EditorSpinSlider()
 		{
 			FinishTextEdit(text, reason);
 		});
+	m_sliderTrack = MemNew<ColorRect>();
+	m_sliderTrack->SetName("RangeTrack");
+	m_sliderFill = MemNew<ColorRect>();
+	m_sliderGrabber = MemNew<PanelContainer>();
+	m_sliderGrabber->SetName("RangeGrabber");
+	m_sliderGrabber->AddThemeStyleBoxOverride("panel", CreateRef<ThemeStyleBox>());
+	m_sliderRing = MemNew<PanelContainer>();
+	m_sliderRing->SetName("RangeHoverRing");
+	m_sliderRing->AddThemeStyleBoxOverride("panel", CreateRef<ThemeStyleBox>());
+	for (Control* part : std::initializer_list<Control*>{ m_sliderTrack, m_sliderFill, m_sliderGrabber, m_sliderRing })
+	{
+		part->SetVisible(false);
+		part->SetMouseFilter(MouseFilter::Ignore);
+		AddNode(part);
+	}
 	m_errorLabel = MemNew<Label>();
 	m_errorLabel->SetThemeTypeVariation("SpinBoxError");
 	m_errorLabel->SetMouseFilter(MouseFilter::Ignore);
@@ -74,6 +95,7 @@ bool EditorSpinSlider::Configure(bool integer, std::string const& range)
 		}
 	}
 
+	m_hasRange = m_configured && !range.empty();
 	m_edit->SetEditable(m_configured);
 	SetValueNoSignal(integer ? Variant(0) : Variant(0.f));
 	SetError(m_configured ? "" : "Invalid range hint");
@@ -88,6 +110,7 @@ void EditorSpinSlider::SetValueNoSignal(Variant const& value)
 	}
 
 	m_value = value;
+	UpdateSlider();
 	if (!m_edit->IsEditing())
 	{
 		String const text(SpinBox::FormatValue(value));
@@ -130,8 +153,84 @@ void EditorSpinSlider::Layout()
 
 	float const height = m_edit->GetCombinedMinimumSize().y;
 	m_edit->UpdateSize(Vector2(GetSize().x, height));
+	UpdateSlider();
 	m_errorLabel->SetPosition(Vector2(0.f, height + 2.f));
 	m_errorLabel->UpdateSize(Vector2(GetSize().x, m_errorLabel->GetCombinedMinimumSize().y));
+}
+
+void EditorSpinSlider::UpdateSlider()
+{
+	float const scale = std::max(1.f, GetThemeConstant("icon_size", "Button") / 20.f);
+	float const inset = 4.f * scale;
+	float const width = std::max(0.f, GetSize().x - 2.f * inset);
+	bool const visible = m_hasRange && width > 0.f && !m_edit->IsEditing();
+	for (Control* part : std::initializer_list<Control*>{ m_sliderTrack, m_sliderFill, m_sliderGrabber })
+	{
+		part->SetVisible(visible);
+	}
+	m_sliderRing->SetVisible(visible && m_configured && (m_hovering || m_sliderDragging));
+	if (!visible)
+	{
+		return;
+	}
+
+	double const value = m_integer ? static_cast<double>(m_value.As<int>()) : static_cast<double>(m_value.As<float>());
+	float const ratio = m_max > m_min ? static_cast<float>(std::clamp((value - m_min) / (m_max - m_min), 0.0, 1.0)) : 0.f;
+	float const grabberWidth = 4.f * scale;
+	float const travel = std::max(0.f, width - grabberWidth);
+	float const y = m_edit->GetSize().y - 5.f * scale;
+	Color color = GetThemeColor("font_color", "LineEdit");
+	color.a = 0.2f;
+	m_sliderTrack->SetColor(color);
+	m_sliderTrack->SetPosition(Vector2(inset, y));
+	m_sliderTrack->UpdateSize(Vector2(width, 2.f * scale));
+	color.a = 0.45f;
+	m_sliderFill->SetColor(color);
+	m_sliderFill->SetPosition(Vector2(inset, y));
+	m_sliderFill->UpdateSize(Vector2(travel * ratio, 2.f * scale));
+	color.a = 0.9f;
+	auto grabber = m_sliderGrabber->GetThemeStyleBox("panel");
+	grabber->SetBackgroundColor(color);
+	grabber->SetCornerRadiusAll(2.f * scale);
+	auto ring = m_sliderRing->GetThemeStyleBox("panel");
+	ring->SetBorderColor(color);
+	ring->SetCornerRadiusAll(4.f * scale);
+	for (auto side : { ThemeStyleBox::Side::Left, ThemeStyleBox::Side::Top, ThemeStyleBox::Side::Right, ThemeStyleBox::Side::Bottom })
+	{
+		ring->SetBorderWidth(side, scale);
+	}
+	m_sliderRing->SetPosition(Vector2(inset + travel * ratio - 2.f * scale, y - 3.f * scale));
+	m_sliderRing->UpdateSize(Vector2(8.f * scale, 8.f * scale));
+	m_sliderGrabber->SetPosition(Vector2(inset + travel * ratio, y - scale));
+	m_sliderGrabber->UpdateSize(Vector2(grabberWidth, 4.f * scale));
+}
+
+void EditorSpinSlider::SetSliderPosition(float x)
+{
+	float const scale = std::max(1.f, GetThemeConstant("icon_size", "Button") / 20.f);
+	float const travel = GetSize().x - 12.f * scale;
+	if (travel <= 0.f || m_max <= m_min)
+	{
+		return;
+	}
+
+	double const ratio = std::clamp(static_cast<double>((x - 6.f * scale) / travel), 0.0, 1.0);
+	double value = m_min + ratio * (m_max - m_min);
+	value = ratio == 1.0 ? m_max : std::clamp(m_min + std::round((value - m_min) / m_step) * m_step, m_min, m_max);
+	Variant const next = m_integer ? Variant(static_cast<int>(value)) : Variant(static_cast<float>(value));
+	if (next != m_value)
+	{
+		SetValueNoSignal(next);
+		SetError("");
+		if (m_preview)
+		{
+			m_preview(next);
+		}
+		else if (m_changed)
+		{
+			m_changed(next);
+		}
+	}
 }
 
 void EditorSpinSlider::SetError(std::string const& error)
@@ -155,6 +254,7 @@ void EditorSpinSlider::BeginTextEdit()
 	m_edit->SetFocusMode(FocusMode::All);
 	m_edit->GrabFocus();
 	m_edit->SelectAll();
+	UpdateSlider();
 }
 
 void EditorSpinSlider::FinishTextEdit(String const& text, LineEdit::EditEndReason reason)
@@ -202,6 +302,7 @@ void EditorSpinSlider::FinishTextEdit(String const& text, LineEdit::EditEndReaso
 		GrabFocus();
 	}
 	m_finishing = false;
+	UpdateSlider();
 }
 
 void EditorSpinSlider::FinishDrag(bool accept)
@@ -213,7 +314,10 @@ void EditorSpinSlider::FinishDrag(bool accept)
 	}
 
 	m_dragging = false;
-	if (g_engine != nullptr && g_engine->m_inputSystem != nullptr)
+	bool const sliderDragging = m_sliderDragging;
+	m_sliderDragging = false;
+	UpdateSlider();
+	if (!sliderDragging && g_engine != nullptr && g_engine->m_inputSystem != nullptr)
 	{
 		g_engine->m_inputSystem->SetCursorMode(CursorMode::POINTER);
 		if (g_engine->m_windowSystem != nullptr && g_engine->m_windowSystem->GetGLFWWindow() != nullptr)
@@ -263,6 +367,19 @@ bool EditorSpinSlider::GuiInput(InputEvent const& event)
 				m_distance     = 0.0;
 				m_original     = m_value;
 				m_mouseStart   = GetGlobalPosition() + event.m_position;
+				float const scale = std::max(1.f, GetThemeConstant("icon_size", "Button") / 20.f);
+				m_sliderDragging = m_hasRange && !m_edit->IsEditing()
+					&& event.m_position.y >= m_edit->GetSize().y - 8.f * scale
+					&& event.m_position.y <= m_edit->GetSize().y;
+				if (m_sliderDragging)
+				{
+					m_dragging = true;
+					if (m_started)
+					{
+						m_started();
+					}
+					SetSliderPosition(event.m_position.x);
+				}
 			}
 			else if (m_attempt)
 			{
@@ -277,6 +394,11 @@ bool EditorSpinSlider::GuiInput(InputEvent const& event)
 		}
 		break;
 	case InputEventType::MouseMotion:
+		if (m_sliderDragging)
+		{
+			SetSliderPosition(event.m_position.x);
+			return true;
+		}
 		if (m_attempt)
 		{
 			float const scale = std::max(1.f, GetThemeConstant("icon_size", "Button") / 20.f);
@@ -346,6 +468,14 @@ void EditorSpinSlider::OnNotification(int notification)
 	case Notification_ThemeChanged:
 		Layout();
 		break;
+	case Notification_MouseEnter:
+		m_hovering = true;
+		UpdateSlider();
+		break;
+	case Notification_MouseExit:
+		m_hovering = false;
+		UpdateSlider();
+		break;
 	case Notification_FocusEnter:
 		m_focusPending = !m_finishing;
 		break;
@@ -363,7 +493,9 @@ void EditorSpinSlider::OnNotification(int notification)
 	case Notification_GuiInputCancelled:
 	case Notification_ExitTree:
 	case Notification_PreDelete:
+		m_hovering = false;
 		FinishDrag(false);
+		UpdateSlider();
 		break;
 	case Notification_VisibilityChanged:
 		if (!IsVisibleInHierarchy())

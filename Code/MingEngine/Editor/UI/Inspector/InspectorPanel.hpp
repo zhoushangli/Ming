@@ -48,6 +48,7 @@ private:
 	ObjectID                   m_sceneSelection = ObjectID::Invalid;
 	Control*                   m_resourceActions = nullptr;
 	Control*                   m_resourceTools = nullptr;
+	Button*                    m_resourceSave = nullptr;
 	Button*                    m_resourceBack = nullptr;
 	Button*                    m_resourceForward = nullptr;
 	Control*                   m_previewHost = nullptr;

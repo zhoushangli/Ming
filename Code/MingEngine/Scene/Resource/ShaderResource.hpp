@@ -23,7 +23,6 @@ public:
 	void SetShaderRID(RID shader);
 	void SetUniforms(std::vector<MShaderUniform> uniforms);
 	std::vector<MShaderUniform> const& GetUniforms() const { return m_uniforms; }
-	uint64_t GetRevision() const { return m_revision; }
 
 protected:
 	static void BindMethods() {}
@@ -31,5 +30,4 @@ protected:
 private:
 	RID m_shaderRID = RID::Invalid;
 	std::vector<MShaderUniform> m_uniforms;
-	uint64_t m_revision = 0;
 };

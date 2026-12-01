@@ -97,16 +97,3 @@ bool ShaderMaterial::GetPropertyDefault(std::string const& name, Variant& value)
 	}
 	return false;
 }
-
-uint64_t ShaderMaterial::GetPropertyListRevision()
-{
-	auto shader = GetShaderResource();
-	uint64_t revision = shader.IsValid() ? shader->GetRevision() : 0;
-	if (shader != m_propertyShader || revision != m_propertyShaderRevision)
-	{
-		m_propertyShader = shader;
-		m_propertyShaderRevision = revision;
-		++m_propertyListRevision;
-	}
-	return m_propertyListRevision;
-}

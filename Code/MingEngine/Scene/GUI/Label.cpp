@@ -142,6 +142,16 @@ void Label::SetFontColor(Color const& color)
 
 void Label::BindMethods()
 {
+	ClassDatabase::BindMethod("SetText", &Label::SetText, { "text" });
+	ClassDatabase::BindMethod("GetText", &Label::GetText, {});
+	ClassDatabase::BindMethod("SetHorizontalAlignment", &Label::SetHorizontalAlignment, { "alignment" });
+	ClassDatabase::BindMethod("GetHorizontalAlignment", &Label::GetHorizontalAlignment, {});
+	ClassDatabase::BindMethod("SetFontSize", &Label::SetFontSize, { "size" });
+	ClassDatabase::BindMethod("GetFontSize", &Label::GetFontSize, {});
+	ADD_PROPERTY(PropertyInfo(Variant::Type::String, "text", PropertyInfo::Hint::None, "", PropertyInfo::UsageFlags::Default), "SetText", "GetText");
+	ADD_PROPERTY(PropertyInfo(Variant::Type::Int, "horizontal_alignment", PropertyInfo::Hint::Enum, "Left:0,Center:1,Right:2,Fill:3", PropertyInfo::UsageFlags::Default), "SetHorizontalAlignment", "GetHorizontalAlignment");
+	ADD_PROPERTY(PropertyInfo(Variant::Type::Int, "font_size", PropertyInfo::Hint::None, "", PropertyInfo::UsageFlags::Default), "SetFontSize", "GetFontSize");
+
 	BIND_THEME_ITEM(Theme::DataType::Font, Label, font);
 	BIND_THEME_ITEM(Theme::DataType::FontSize, Label, font_size);
 	BIND_THEME_ITEM(Theme::DataType::Color, Label, font_color);

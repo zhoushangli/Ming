@@ -6,9 +6,21 @@
 #include "MingEngine/Engine/Render/RenderServer.hpp"
 
 #include <utility>
+#include "MingEngine/Core/Object/ClassDatabase.hpp"
+#include "MingEngine/Core/Object/Callable.hpp"
+
+void MaterialResource::BindMethods()
+{
+	ClassDatabase::BindMethod("OnShaderChanged", &MaterialResource::OnShaderChanged, {});
+}
 
 MaterialResource::~MaterialResource()
 {
+	if (m_shaderResource.IsValid())
+	{
+		m_shaderResource->Disconnect("changed", Callable(this, "OnShaderChanged"));
+	}
+
 	if (g_engine != nullptr && g_engine->m_renderServer != nullptr)
 	{
 		g_engine->m_renderServer->MaterialFree(m_materialRID);
@@ -17,14 +29,18 @@ MaterialResource::~MaterialResource()
 
 void MaterialResource::CopyFrom(MaterialResource& other)
 {
-	++m_renderRevision;
 	other.UpdateShaderCache();
-	m_shaderResource     = other.m_shaderResource;
-	m_parameterShader    = other.m_parameterShader;
-	m_shaderRevision     = other.m_shaderRevision;
 	m_parameters         = other.m_parameters;
 	m_parameterOverrides = other.m_parameterOverrides;
 	m_samplerMode        = other.m_samplerMode;
+	if (m_shaderResource == other.m_shaderResource)
+	{
+		OnShaderChanged();
+	}
+	else
+	{
+		SetShaderResource(other.m_shaderResource);
+	}
 }
 
 bool MaterialResource::MoveFrom(Resource&& other)
@@ -35,39 +51,49 @@ bool MaterialResource::MoveFrom(Resource&& other)
 		return false;
 	}
 
-	++m_renderRevision;
-	material->UpdateShaderCache();
-	m_shaderResource     = material->m_shaderResource;
-	m_parameterShader    = material->m_parameterShader;
-	m_shaderRevision     = material->m_shaderRevision;
-	m_parameters         = material->m_parameters;
-	m_parameterOverrides = material->m_parameterOverrides;
-	m_samplerMode        = material->m_samplerMode;
-
 	m_name               = std::move(material->m_name);
 	m_virtualPath        = std::move(material->m_virtualPath);
 	m_sourceFilePath     = std::move(material->m_sourceFilePath);
+	CopyFrom(*material);
 
 	return true;
 }
 
 void MaterialResource::SetShaderResource(Ref<ShaderResource> const& value)
 {
-	m_shaderResource = value;
-	UpdateShaderCache();
-}
-
-void MaterialResource::UpdateShaderCache()
-{
-	uint64_t revision = m_shaderResource.IsValid() ? m_shaderResource->GetRevision() : 0;
-	if (m_parameterShader == m_shaderResource && m_shaderRevision == revision)
+	if (m_shaderResource == value)
 	{
 		return;
 	}
 
-	++m_renderRevision;
-	m_parameterShader = m_shaderResource;
-	m_shaderRevision  = revision;
+	if (m_shaderResource.IsValid())
+	{
+		m_shaderResource->Disconnect("changed", Callable(this, "OnShaderChanged"));
+	}
+	m_shaderResource = value;
+	if (m_shaderResource.IsValid())
+	{
+		m_shaderResource->Connect("changed", Callable(this, "OnShaderChanged"));
+	}
+	OnShaderChanged();
+}
+
+void MaterialResource::OnShaderChanged()
+{
+	m_shaderCacheDirty = true;
+	m_renderDirty = true;
+	NotifyPropertyListChanged();
+}
+
+void MaterialResource::UpdateShaderCache()
+{
+	if (!m_shaderCacheDirty)
+	{
+		return;
+	}
+
+	m_renderDirty = true;
+	m_shaderCacheDirty = false;
 	auto previous     = std::move(m_parameterOverrides);
 	m_parameterOverrides.clear();
 	m_parameters.clear();
@@ -120,7 +146,7 @@ bool MaterialResource::SetParameter(String const& name, Variant const& value)
 	m_parameterOverrides[name.ToUtf8()] = value.GetType() == Variant::Type::ObjectPtr ? Variant::FromRef(value.As<Object*>()) : value;
 	if (found->second != value)
 	{
-		++m_renderRevision;
+		m_renderDirty = true;
 		found->second = value.GetType() == Variant::Type::ObjectPtr ? Variant::FromRef(value.As<Object*>()) : value;
 	}
 	return true;
@@ -153,7 +179,7 @@ bool MaterialResource::ClearParameterOverride(String const& name)
 		{
 			if (uniform.m_name == name.ToUtf8())
 			{
-				++m_renderRevision;
+				m_renderDirty = true;
 				m_parameterOverrides.erase(uniform.m_name);
 				m_parameters[uniform.m_name] = uniform.m_defaultValue;
 				return true;
@@ -168,7 +194,7 @@ void MaterialResource::SetSamplerMode(SamplerMode value)
 	ERR_FAIL_COND_MSG(static_cast<int>(value) < 0 || value >= SamplerMode::COUNT, "Invalid SamplerMode.");
 	if (m_samplerMode != value)
 	{
-		++m_renderRevision;
+		m_renderDirty = true;
 		m_samplerMode = value;
 	}
 }

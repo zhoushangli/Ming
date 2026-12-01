@@ -144,7 +144,7 @@ public:
 	// e.g. SetProperty(name, GetPropertyState(name)) restores an inherited shader default.
 	virtual Variant GetPropertyState(std::string const& name);
 	virtual bool GetPropertyDefault(std::string const& name, Variant& value);
-	virtual uint64_t GetPropertyListRevision() { return 0; }
+	void NotifyPropertyListChanged() { EmitSignal("property_list_changed"); }
 
 	// Store synchronous connections on the emitter; signal names are dynamic in this minimal implementation.
 	// e.g. button->Connect("pressed", Callable(inventory, "Open")) subscribes inventory to that button.

@@ -4,9 +4,8 @@
 #include "MingEngine/Core/Render/VertexUtils.hpp"
 #include "MingEngine/Engine/Render/BitmapFont.hpp"
 #include "MingEngine/Engine/Render/BuiltinShaders.hpp"
-#include "MingEngine/Engine/Render/Renderer.hpp"
-#include "MingEngine/Engine/Application/Engine.hpp"
 #include "MingEngine/Engine/Render/RenderServer.hpp"
+#include "MingEngine/Engine/Application/Engine.hpp"
 #include "MingEngine/Engine/Render/VertexBuffer.hpp"
 
 using namespace Math;
@@ -55,7 +54,7 @@ DebugObject& DebugObject::operator=(DebugObject&& other) noexcept
 	return *this;
 }
 
-void DebugObject::CreateVertexBuffer(Renderer& renderer)
+void DebugObject::CreateVertexBuffer(RenderServer& server)
 {
 	if (verts.empty())
 	{
@@ -64,10 +63,10 @@ void DebugObject::CreateVertexBuffer(Renderer& renderer)
 
 	delete vertexBuffer;
 	unsigned int const size = static_cast<unsigned int>(verts.size() * sizeof(Vertex));
-	vertexBuffer            = renderer.CreateVertexBuffer(verts.data(), size, sizeof(Vertex));
+	vertexBuffer            = server.CreateVertexBuffer(verts.data(), size, sizeof(Vertex));
 }
 
-DebugObject DebugObject::Clone(Renderer& renderer) const
+DebugObject DebugObject::Clone(RenderServer& server) const
 {
 	DebugObject copy;
 	copy.type              = type;
@@ -86,11 +85,11 @@ DebugObject DebugObject::Clone(Renderer& renderer) const
 	copy.alignment         = alignment;
 	copy.screenBox         = screenBox;
 	copy.verts             = verts;
-	copy.CreateVertexBuffer(renderer);
+	copy.CreateVertexBuffer(server);
 	return copy;
 }
 
-void DebugObject::UploadVertices(Renderer& renderer, std::vector<Vertex> const& vertices)
+void DebugObject::UploadVertices(RenderServer& server, std::vector<Vertex> const& vertices)
 {
 	if (vertices.empty())
 	{
@@ -100,14 +99,14 @@ void DebugObject::UploadVertices(Renderer& renderer, std::vector<Vertex> const& 
 	unsigned int const size = static_cast<unsigned int>(vertices.size() * sizeof(Vertex));
 	if (vertexBuffer == nullptr)
 	{
-		vertexBuffer = renderer.CreateVertexBuffer(size, sizeof(Vertex));
+		vertexBuffer = server.CreateVertexBuffer(size, sizeof(Vertex));
 	}
 	else if (vertexBuffer->GetSize() < size)
 	{
 		vertexBuffer->Resize(size);
 	}
 
-	renderer.CopyCPUToGPU(vertices.data(), size, vertexBuffer);
+	server.CopyCPUToGPU(vertices.data(), size, vertexBuffer);
 }
 
 bool DebugObject::UsesUniformColor() const
@@ -146,12 +145,12 @@ bool DebugObject::IsScreenObject() const
 	return type == DebugObjectType::SCREEN_TEXT || type == DebugObjectType::MESSAGE;
 }
 
-void DebugObject::UpdateRenderData(Renderer& renderer, BitmapFont* font, int messageLine)
+void DebugObject::UpdateRenderData(RenderServer& server, BitmapFont* font, int messageLine)
 {
 	m_texture        = RID::Invalid;
 	m_shaderResource = IsScreenObject()
-						   ? renderer.GetBuiltinShaderResource("DefaultUI", BuiltinShaders::DefaultUI)
-						   : renderer.GetBuiltinShaderResource("DefaultUnlit", BuiltinShaders::DefaultUnlit);
+						   ? server.GetBuiltinShaderResource("DefaultUI", BuiltinShaders::DefaultUI)
+						   : server.GetBuiltinShaderResource("DefaultUnlit", BuiltinShaders::DefaultUnlit);
 
 	if (UsesUniformColor())
 	{
@@ -161,7 +160,7 @@ void DebugObject::UpdateRenderData(Renderer& renderer, BitmapFont* font, int mes
 			vertex.m_color = GetCurrentColor();
 		}
 
-		UploadVertices(renderer, coloredVerts);
+		UploadVertices(server, coloredVerts);
 		return;
 	}
 
@@ -211,7 +210,7 @@ void DebugObject::UpdateRenderData(Renderer& renderer, BitmapFont* font, int mes
 	}
 
 	m_texture = font->GetTexture();
-	UploadVertices(renderer, textVerts);
+	UploadVertices(server, textVerts);
 }
 
 RenderRequest DebugObject::SubmitRenderRequest() const

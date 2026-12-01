@@ -208,6 +208,17 @@ std::vector<Vertex> BuildRoundedStyleVertices(ThemeStyleBox const& box, AABB2 co
 }
 }
 
+void Control::BindMethods()
+{
+	ClassDatabase::BindMethod("SetPosition", &Control::SetPosition, { "position" });
+	ClassDatabase::BindMethod("GetPosition", &Control::GetLocalPosition, {});
+	ClassDatabase::BindMethod("UpdateSize", &Control::UpdateSize, { "size" });
+	ClassDatabase::BindMethod("GetSize", &Control::GetSize, {});
+	ADD_GROUP("Layout");
+	ADD_PROPERTY(PropertyInfo(Variant::Type::Vector2, "position", PropertyInfo::Hint::None, "", PropertyInfo::UsageFlags::Default), "SetPosition", "GetPosition");
+	ADD_PROPERTY(PropertyInfo(Variant::Type::Vector2, "size", PropertyInfo::Hint::None, "", PropertyInfo::UsageFlags::Default), "UpdateSize", "GetSize");
+}
+
 bool Control::IsPointInside(Vector2 const& localPosition) const
 {
 	return m_size.x > 0.f && m_size.y > 0.f && localPosition.x >= 0.f && localPosition.y >= 0.f

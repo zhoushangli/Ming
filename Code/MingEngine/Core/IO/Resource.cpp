@@ -8,6 +8,8 @@
 
 void Resource::BindMethods()
 {
+	ADD_SIGNAL("changed");
+	ClassDatabase::BindMethod("EmitChanged", &Resource::EmitChanged, {});
 	ClassDatabase::BindMethod("GetPath", &Resource::GetPathString, {});
 	ClassDatabase::BindMethod("SetPath", &Resource::SetPathString, { "path" });
 	ClassDatabase::BindMethod("GetName", &Resource::GetName, {});

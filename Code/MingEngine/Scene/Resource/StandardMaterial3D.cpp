@@ -7,7 +7,7 @@
 
 StandardMaterial3D::StandardMaterial3D()
 {
-	m_shaderResource = CreateRef<ShaderResource>();
+	SetShaderResource(CreateRef<ShaderResource>());
 	m_shaderResource->SetUniforms(BuiltinShaders::GetMaterialUniforms(false));
 }
 

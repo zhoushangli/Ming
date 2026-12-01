@@ -9,7 +9,7 @@
 #include "MingEngine/Core/Time.hpp"
 #include "MingEngine/Engine/Application/Engine.hpp"
 #include "MingEngine/Engine/Render/BitmapFont.hpp"
-#include "MingEngine/Engine/Render/Renderer.hpp"
+#include "MingEngine/Engine/Render/RenderServer.hpp"
 #include "MingEngine/Engine/Render/VertexBuffer.hpp"
 
 using namespace Math;
@@ -35,13 +35,13 @@ void AddDebugObject(DebugObject&& object)
 		return;
 	}
 
-	Renderer* renderer = s_debugRenderConfig.m_renderer;
-	if (renderer == nullptr)
+	RenderServer* server = s_debugRenderConfig.m_renderServer;
+	if (server == nullptr)
 	{
 		return;
 	}
 
-	DebugObject depthObject = object.Clone(*renderer);
+	DebugObject depthObject = object.Clone(*server);
 	depthObject.mode        = DebugRenderMode::USE_DEPTH;
 
 	object.mode         = DebugRenderMode::ALWAYS;
@@ -73,13 +73,13 @@ DebugObject MakeDebugObject(
 
 void CreateVertexBufferForObject(DebugObject& object)
 {
-	Renderer* renderer = s_debugRenderConfig.m_renderer;
-	if (renderer == nullptr || object.verts.empty())
+	RenderServer* server = s_debugRenderConfig.m_renderServer;
+	if (server == nullptr || object.verts.empty())
 	{
 		return;
 	}
 
-	object.CreateVertexBuffer(*renderer);
+	object.CreateVertexBuffer(*server);
 }
 
 DebugObject MakeWorldSphereObject(
@@ -211,7 +211,7 @@ void DebugGizmos::Shutdown()
 	{
 		requests.clear();
 	}
-	s_debugRenderConfig.m_renderer = nullptr;
+	s_debugRenderConfig.m_renderServer = nullptr;
 	s_debugObjects.clear();
 	s_debugMessages.clear();
 	s_isVisible = false;
@@ -260,18 +260,18 @@ void DebugGizmos::PrepareRenderRequests()
 		return;
 	}
 
-	Renderer* renderer = s_debugRenderConfig.m_renderer;
-	if (renderer == nullptr)
+	RenderServer* server = s_debugRenderConfig.m_renderServer;
+	if (server == nullptr)
 	{
 		return;
 	}
 
-	// TODO: Restore BitmapFont creation when Renderer exposes a factory method
+	// TODO: Restore BitmapFont creation when RenderServer exposes a factory method
 	BitmapFont* font = nullptr;
 
 	for (DebugObject& obj : s_debugObjects)
 	{
-		obj.UpdateRenderData(*renderer, font);
+		obj.UpdateRenderData(*server, font);
 		RenderRequest request = obj.SubmitRenderRequest();
 		if (request.m_vertexBuffer != nullptr)
 		{
@@ -282,7 +282,7 @@ void DebugGizmos::PrepareRenderRequests()
 	for (int messageIndex = 0; messageIndex < (int)s_debugMessages.size(); ++messageIndex)
 	{
 		DebugObject& obj = s_debugMessages[messageIndex];
-		obj.UpdateRenderData(*renderer, font, (int)s_debugMessages.size() - messageIndex - 1);
+		obj.UpdateRenderData(*server, font, (int)s_debugMessages.size() - messageIndex - 1);
 		RenderRequest request = obj.SubmitRenderRequest();
 		if (request.m_vertexBuffer != nullptr)
 		{

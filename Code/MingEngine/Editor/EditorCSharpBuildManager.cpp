@@ -101,23 +101,23 @@ bool EditorCSharpBuildManager::GenerateCSharpProject()
 	return true;
 }
 
-bool EditorCSharpBuildManager::OpenCSharpScript(VirtualPath const& path)
+bool EditorCSharpBuildManager::OpenInVSCode(VirtualPath const& path)
 {
 	auto fail = [this](std::string const& message)
 	{
 		ERR_PRINT(message);
-		m_editor.m_editorUI->Warning("C# Editor", message);
+		m_editor.m_editorUI->Warning("External Editor", message);
 		return false;
 	};
 
 	std::filesystem::path script;
 	std::filesystem::path project;
 	std::error_code error;
-	if (!path.HasExtension(".cs") || !g_engine->m_fileSystem->TryGetPhysicalPath(path, script)
+	if ((!path.HasExtension(".cs") && !path.HasExtension(".mshader")) || !g_engine->m_fileSystem->TryGetPhysicalPath(path, script)
 		|| !std::filesystem::is_regular_file(script, error)
 		|| !g_engine->m_fileSystem->TryGetPhysicalPath(VirtualPath("res://"), project))
 	{
-		return fail("Could not find the C# script in the current project.");
+		return fail("Could not find the script or shader in the current project.");
 	}
 
 	std::filesystem::path const executable = FindVSCode();
@@ -126,7 +126,7 @@ bool EditorCSharpBuildManager::OpenCSharpScript(VirtualPath const& path)
 		return fail("Could not find Visual Studio Code. Install it in the default location or add its bin folder to PATH.");
 	}
 
-	if (!g_engine->m_scriptSystem->EnsureProjectSolution())
+	if (path.HasExtension(".cs") && !g_engine->m_scriptSystem->EnsureProjectSolution())
 	{
 		return fail("Could not prepare the C# project. See Output.");
 	}

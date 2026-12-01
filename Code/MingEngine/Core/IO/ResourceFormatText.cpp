@@ -459,6 +459,11 @@ Ref<Resource> ResourceFormatLoaderText::Parse(std::string const& text, VirtualPa
 					PropertyInfo stored;
 					stored.m_name = entry.first;
 					stored.m_type = Variant::Type::Float;
+					if (entry.second == "null" || entry.second.rfind("ExtResource(", 0) == 0)
+					{
+						stored.m_type = Variant::Type::ObjectPtr;
+						stored.m_hintData = "Resource";
+					}
 					for (auto type : { Variant::Type::Vector2, Variant::Type::Vector3, Variant::Type::Vector4, Variant::Type::Color })
 					{
 						if (entry.second.rfind(std::string(Constructor(type)) + "(", 0) == 0)
@@ -472,7 +477,9 @@ Ref<Resource> ResourceFormatLoaderText::Parse(std::string const& text, VirtualPa
 						stored.m_type = Variant::Type::Int;
 					}
 					Variant value = ReadValue(entry.second, stored, external);
-					if (!exists || property.m_type != value.GetType())
+					if (!exists || property.m_type != value.GetType()
+						|| (value.Is<Object*>() && value.As<Object*>() != nullptr
+							&& !ClassDatabase::IsSubclassOf(value.As<Object*>()->GetClassName(), property.m_hintData)))
 					{
 						WARN_PRINT("Skipping removed or incompatible shader parameter: " + entry.first);
 						continue;

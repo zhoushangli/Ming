@@ -273,6 +273,8 @@ Variant Object::Call(std::string const& methodName, std::vector<Variant> const& 
 
 void Object::BindMethods()
 {
+	ADD_SIGNAL("property_list_changed");
+	ClassDatabase::BindMethod("NotifyPropertyListChanged", &Object::NotifyPropertyListChanged, {});
 	ClassDatabase::BindMethod("SetScript", &Object::SetScript, { "script" });
 	ClassDatabase::BindMethod("GetScript", &Object::GetScript, {});
 	ClassDatabase::BindMethod("Free", &Object::Free, {});

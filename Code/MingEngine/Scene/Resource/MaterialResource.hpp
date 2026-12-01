@@ -29,7 +29,7 @@ public:
 
 protected:
 	MaterialResource() = default;
-	static void BindMethods() {}
+	static void BindMethods();
 
 	virtual void        PrepareShader() {}
 	void                SetShaderResource(Ref<ShaderResource> const& value);
@@ -43,6 +43,7 @@ protected:
 
 private:
 	void UpdateShaderCache();
+	void OnShaderChanged();
 	void CopyFrom(MaterialResource& other);
 
 protected:
@@ -51,10 +52,9 @@ protected:
 
 private:
 	RID      m_materialRID    = RID::Invalid;
-	uint64_t m_renderRevision = 1;
+	bool     m_renderDirty = true;
+	bool     m_shaderCacheDirty = true;
 
-	Ref<ShaderResource>                     m_parameterShader;
-	uint64_t                                m_shaderRevision = 0;
 	std::unordered_map<std::string, Variant> m_parameters;
 	std::unordered_map<std::string, Variant> m_parameterOverrides;
 };

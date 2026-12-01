@@ -284,13 +284,16 @@ void FileSystemPanel::OpenSelected()
 	{
 		if (entry->IsDirectory())
 		{
-			NavigateTo(entry->GetVirtualPath());
+			uint64_t const selected = m_tree->GetSelected();
+			m_tree->SetCollapsed(selected, !m_tree->IsCollapsed(selected));
 		}
-		else if (entry->GetVirtualPath().HasExtension(".cs"))
+		else if (entry->GetVirtualPath().HasExtension(".cs") || entry->GetVirtualPath().HasExtension(".mshader"))
 		{
-			EditorNode::Get()->OpenCSharpScript(entry->GetVirtualPath());
+			EditorNode::Get()->OpenInVSCode(entry->GetVirtualPath());
 		}
-		else if (entry->GetVirtualPath().HasExtension(".tres"))
+		else if (entry->GetVirtualPath().HasExtension(".tres")
+			|| entry->GetVirtualPath().HasExtension(".png") || entry->GetVirtualPath().HasExtension(".jpg")
+			|| entry->GetVirtualPath().HasExtension(".jpeg") || entry->GetVirtualPath().HasExtension(".tga"))
 		{
 			m_context.m_editorUI->GetPanel<InspectorPanel>().EditResource(ResourceLoader::Load(entry->GetVirtualPath()));
 		}
@@ -570,6 +573,7 @@ void FileSystemPanel::UpdateItems()
 									  : extension == ".tscn"                       ? "PackedScene"
 									  : extension == ".tres"                       ? "Resource"
 									  : extension == ".cs"                         ? "CSharpScript"
+									  : extension == ".mshader"                    ? "ShaderResource"
 									  : extension == ".png" || extension == ".jpg" ? "Texture2D"
 									  : extension == ".obj" || extension == ".glb" ? "Mesh"
 																				   : "File";

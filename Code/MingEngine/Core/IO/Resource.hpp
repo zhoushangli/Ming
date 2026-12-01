@@ -30,6 +30,8 @@ public:
 	// e.g. cachedResource.MoveFrom(std::move(*freshResource)) reloads the cached resource in place.
 	virtual bool MoveFrom(Resource&& other) = 0;
 
+	void EmitChanged() { EmitSignal("changed"); }
+
 protected:
 	static void BindMethods();
 	String      GetPathString() const;

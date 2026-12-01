@@ -1,0 +1,9 @@
+shader_type spatial;
+render_mode cull_disabled;
+
+uniform Texture2D albedo;
+
+void fragment(inout FragmentContext f)
+{
+    f.color = albedo.Sample(PointClampSampler, f.uv);
+}

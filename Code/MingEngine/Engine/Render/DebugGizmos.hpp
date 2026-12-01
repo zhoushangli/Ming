@@ -4,14 +4,14 @@
 //
 // Responsibilities:
 // 1) Owns DebugObject instances and manages their lifetimes (creation, timeout expiry).
-// 2) Provides per-frame render request queues to Renderer.
-// 3) Does not render directly; Renderer executes all RenderRequests uniformly.
+// 2) Provides per-frame render request queues to RenderServer.
+// 3) Does not render directly; RenderServer executes all RenderRequests uniformly.
 //
-// Render flow (inside Renderer):
+// Render flow (inside RenderServer):
 // - PrepareRenderRequests builds all pass queues once per viewport.
-// - RenderOpaque and RenderUI execute their corresponding queues.
+// - Render3D and Render2D execute their corresponding queues.
 //
-// Lifecycle (driven by Renderer):
+// Lifecycle (driven by RenderServer):
 //   Startup  → Shutdown
 //   BeginFrame → [Prepare* per viewport] → EndFrame
 //
@@ -21,7 +21,7 @@
 #include "MingEngine/Core/Math/CylinderZ3.hpp"
 #include "MingEngine/Engine/Render/RenderContext.hpp"
 
-class Renderer;
+class RenderServer;
 
 enum class DebugRenderMode
 {
@@ -32,7 +32,7 @@ enum class DebugRenderMode
 
 struct DebugRenderConfig
 {
-	Renderer*   m_renderer = nullptr;
+	RenderServer*   m_renderServer = nullptr;
 	std::string m_fontPath = "Data/Fonts/";
 	std::string m_fontName = "SquirrelFixedFont";
 };

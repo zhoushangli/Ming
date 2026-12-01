@@ -7,7 +7,7 @@
 
 StandardMaterial2D::StandardMaterial2D()
 {
-	m_shaderResource = CreateRef<ShaderResource>();
+	SetShaderResource(CreateRef<ShaderResource>());
 	m_shaderResource->SetUniforms(BuiltinShaders::GetMaterialUniforms(true));
 	m_samplerMode = SamplerMode::BILINEAR_CLAMP;
 }

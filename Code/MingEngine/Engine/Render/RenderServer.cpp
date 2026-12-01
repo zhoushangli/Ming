@@ -11,7 +11,12 @@
 #include "MingEngine/Engine/Application/Engine.hpp"
 #include "MingEngine/Engine/Render/BuiltinShaders.hpp"
 #include "MingEngine/Engine/Render/IndexBuffer.hpp"
-#include "MingEngine/Engine/Render/Renderer.hpp"
+#include "MingEngine/Core/Clock.hpp"
+#include "MingEngine/Engine/Render/ConstantBuffer.hpp"
+#include "MingEngine/Engine/Render/D3D11RenderBackend.hpp"
+#include "MingEngine/Engine/Render/DebugGizmos.hpp"
+#include "MingEngine/Engine/Render/Render2D/Render2D.hpp"
+#include "MingEngine/Engine/Render/Render3D/Render3D.hpp"
 #include "MingEngine/Engine/Render/VertexBuffer.hpp"
 #include "MingEngine/Engine/Window/WindowSystem.hpp"
 
@@ -21,6 +26,40 @@
 
 namespace
 {
+// clang-format off
+const uint8_t kDefaultWhiteTexture[16] =
+{
+	0xFF, 0xFF, 0xFF, 0xFF, // (0,0)
+	0xFF, 0xFF, 0xFF, 0xFF, // (1,0)
+	0xFF, 0xFF, 0xFF, 0xFF, // (0,1)
+	0xFF, 0xFF, 0xFF, 0xFF  // (1,1)
+};
+
+const uint8_t kDefaultMagentaTexture[16] =
+{
+	0xFF, 0x00, 0xFF, 0xFF, // (0,0)
+	0xFF, 0x00, 0xFF, 0xFF, // (1,0)
+	0xFF, 0x00, 0xFF, 0xFF, // (0,1)
+	0xFF, 0x00, 0xFF, 0xFF  // (1,1)
+};
+
+const uint8_t kDefaultNormalTexture[16] =
+{
+	0x80, 0x80, 0xFF, 0xFF, // (0,0)
+	0x80, 0x80, 0xFF, 0xFF, // (1,0)
+	0x80, 0x80, 0xFF, 0xFF, // (0,1)
+	0x80, 0x80, 0xFF, 0xFF  // (1,1)
+};
+
+const uint8_t kDefaultSGETexture[16] =
+{
+	0x80, 0x80, 0x00, 0xFF, // (0,0)
+	0x80, 0x80, 0x00, 0xFF, // (1,0)
+	0x80, 0x80, 0x00, 0xFF, // (0,1)
+	0x80, 0x80, 0x00, 0xFF  // (1,1)
+};
+// clang-format on
+
 Vertex InterpolateCanvasVertex(Vertex const& a, Vertex const& b, float t)
 {
 	auto channel = [t](float x, float y)
@@ -119,13 +158,17 @@ std::vector<Vertex> PrepareCanvasTriangles(
 
 RenderServer::RenderServer(RendererServerConfig config)
 {
-	m_renderer = MemNew<Renderer>(config);
+	m_renderBackend = MemNew<D3D11RenderBackend>(config);
+	m_render2D = MemNew<Render2D>(*this, *m_renderBackend);
+	m_render3D = MemNew<Render3D>(*this, *m_renderBackend);
 }
 
 RenderServer::~RenderServer()
 {
-	MemDelete(m_renderer);
-	m_renderer = nullptr;
+	Shutdown();
+	MemDelete(m_render2D);
+	MemDelete(m_render3D);
+	MemDelete(m_renderBackend);
 }
 
 void RenderServer::BindMethods()
@@ -140,9 +183,18 @@ void RenderServer::Startup()
 		return;
 	}
 
-	m_renderer->Startup();
+	m_renderBackend->Startup();
+	m_defaultWhiteTexture = CreateGPUTexture("DefaultWhite", IntVec2(2, 2), 4, kDefaultWhiteTexture);
+	m_defaultMagentaTexture = CreateGPUTexture("DefaultMagenta", IntVec2(2, 2), 4, kDefaultMagentaTexture);
+	m_defaultNormalTexture = CreateGPUTexture("DefaultNormal", IntVec2(2, 2), 4, kDefaultNormalTexture);
+	m_defaultSGETexture = CreateGPUTexture("DefaultSGE", IntVec2(2, 2), 4, kDefaultSGETexture);
+	m_copyShader = GetBuiltinShaderResource("PostProcessCopy", BuiltinShaders::PostProcessCopy)->GetShaderRID();
 
-	// Engine-facing default resources live here, so other systems never reach into the Renderer.
+	DebugRenderConfig debugConfig;
+	debugConfig.m_renderServer = this;
+	DebugGizmos::Startup(debugConfig);
+
+	// Engine-facing default resources live here, so other systems never reach into the Backend.
 	// e.g. a mesh without a material, or a request without a shader, falls back to one of these
 	m_defaultUnlit      = GetBuiltinShaderResource("DefaultUnlit", BuiltinShaders::DefaultUnlit);
 	m_defaultUI         = GetBuiltinShaderResource("DefaultUI", BuiltinShaders::DefaultUI);
@@ -150,7 +202,7 @@ void RenderServer::Startup()
 	m_defaultMaterial   = CreateRef<StandardMaterial3D>();
 	m_defaultMaterial2D = CreateRef<StandardMaterial2D>();
 
-	// Empty texture slots keep the Renderer default textures bound, so a plain mesh renders white.
+	// Empty texture slots keep the shared default textures bound, so a plain mesh renders white.
 	// e.g. the default material only carries the lit shader and leaves every texture slot empty
 	m_defaultMaterial->PrepareShader();
 	m_defaultMaterial2D->PrepareShader();
@@ -175,8 +227,11 @@ void RenderServer::Shutdown()
 		windowSystem->Disconnect("framebuffer_resized", Callable(this, "OnWindowResized"));
 	}
 
+	DebugGizmos::Shutdown();
+
 	for (RID viewport : m_viewportOwner.GetRIDList())
 	{
+		DestroyViewportResources(m_viewportOwner.GetOrNull(viewport));
 		for (auto& requests : m_viewportOwner.GetOrNull(viewport)->m_renderRequests)
 		{
 			requests.clear();
@@ -193,7 +248,7 @@ void RenderServer::Shutdown()
 		LightFree(lightRID);
 	}
 
-	// 2) Release every registered GPU resource while the Renderer is still alive.
+	// 2) Release every registered GPU resource while the Backend is still alive.
 	//    Releasing them later would be reported as a live D3D object leak.
 	for (RID meshRID : m_meshOwner.GetRIDList())
 	{
@@ -220,7 +275,7 @@ void RenderServer::Shutdown()
 		CanvasItemFree(canvasItemRID);
 	}
 
-	// 3) The defaults own builtin shader resources, so they are released before the Renderer shuts down.
+	// 3) The defaults own builtin shader resources, so they are released before the Backend shuts down.
 	m_defaultMaterial   = nullptr;
 	m_defaultMaterial2D = nullptr;
 	m_defaultLit        = nullptr;
@@ -234,18 +289,30 @@ void RenderServer::Shutdown()
 	}
 	m_materialSources.clear();
 	m_transientMaterials.clear();
-	m_renderer->Shutdown();
+	m_copyShader = RID::Invalid;
+	m_defaultWhiteTexture = RID::Invalid;
+	m_defaultMagentaTexture = RID::Invalid;
+	m_defaultNormalTexture = RID::Invalid;
+	m_defaultSGETexture = RID::Invalid;
+	m_renderBackend->Shutdown();
 	m_started = false;
 }
 
 void RenderServer::BeginFrame()
 {
-	m_renderer->BeginFrame();
+	DebugGizmos::BeginFrame();
+	m_renderBackend->BeginFrame();
+	Clock& clock = Clock::GetSystemClock();
+	FrameConstants frame = {};
+	frame.m_time = (float)clock.GetTotalSeconds();
+	frame.m_deltaSeconds = (float)clock.GetDeltaSeconds();
+	m_renderBackend->UpdateAndBindConstantBuffer(BuiltinConstantBufferType::Frame, frame);
 }
 
 void RenderServer::EndFrame()
 {
-	m_renderer->EndFrame();
+	m_renderBackend->EndFrame();
+	DebugGizmos::EndFrame();
 	for (RID material : m_transientMaterials)
 	{
 		MaterialFree(material);
@@ -275,7 +342,7 @@ void RenderServer::ViewportFree(RID viewport)
 		}
 	}
 
-	for (RID layerRID : viewportData->m_canvasLayers)
+	for (RID layerRID : viewportData->m_render2D.m_canvasLayers)
 	{
 		CanvasLayerData* layer = m_canvasLayerOwner.GetOrNull(layerRID);
 		if (layer != nullptr)
@@ -284,11 +351,11 @@ void RenderServer::ViewportFree(RID viewport)
 		}
 	}
 
-	// 1) GPU resources can only be released while the Renderer is alive.
+	// 1) GPU resources can only be released while the Backend is alive.
 	// 2) Drop the RID from the owner before its storage is freed.
 	if (m_started)
 	{
-		m_renderer->DestroyViewportResources(viewportData);
+		DestroyViewportResources(viewportData);
 	}
 
 	m_viewportOwner.Free(viewport);
@@ -320,7 +387,7 @@ void RenderServer::ViewportSetResolution(RID viewport, IntVec2 size)
 	}
 
 	// Resize rebuilds every render target owned by this Viewport.
-	m_renderer->ResizeViewport(viewportData, size);
+	ResizeViewport(viewportData, size);
 }
 
 void RenderServer::ViewportBeginFrame(RID viewport)
@@ -338,15 +405,15 @@ void RenderServer::ViewportBeginFrame(RID viewport)
 	}
 
 	// 2) Lights are collected again by PrepareViewportData(), so drop the previous frame.
-	viewportData->m_directionalLight = {};
-	viewportData->m_pointLights.clear();
+	viewportData->m_render3D.m_directionalLight = {};
+	viewportData->m_render3D.m_pointLights.clear();
 }
 
 void RenderServer::ViewportSetPostProcessChain(RID viewport, PostProcessChain const& chain)
 {
 	if (ViewportData* data = m_viewportOwner.GetOrNull(viewport))
 	{
-		data->m_postProcessChain = chain;
+		data->m_render3D.m_postProcessChain = chain;
 	}
 }
 
@@ -355,7 +422,7 @@ void RenderServer::ViewportSetCamera(RID viewport, RID camera)
 	ViewportData* viewportData = m_viewportOwner.GetOrNull(viewport);
 	if (viewportData != nullptr)
 	{
-		viewportData->m_camera = camera;
+		viewportData->m_render3D.m_camera = camera;
 	}
 }
 
@@ -365,9 +432,9 @@ void RenderServer::ViewportFreeCamera(RID viewport, RID camera)
 
 	// Only the camera that is currently bound clears itself, so another camera's
 	// binding survives when a different camera leaves the tree.
-	if (viewportData != nullptr && viewportData->m_camera == camera)
+	if (viewportData != nullptr && viewportData->m_render3D.m_camera == camera)
 	{
-		viewportData->m_camera = RID::Invalid;
+		viewportData->m_render3D.m_camera = RID::Invalid;
 	}
 }
 
@@ -492,9 +559,9 @@ void RenderServer::CameraFree(RID camera)
 	for (RID viewportRID : m_viewportOwner.GetRIDList())
 	{
 		ViewportData* viewportData = m_viewportOwner.GetOrNull(viewportRID);
-		if (viewportData != nullptr && viewportData->m_camera == camera)
+		if (viewportData != nullptr && viewportData->m_render3D.m_camera == camera)
 		{
-			viewportData->m_camera = RID::Invalid;
+			viewportData->m_render3D.m_camera = RID::Invalid;
 		}
 	}
 
@@ -589,16 +656,16 @@ void RenderServer::Render()
 
 		visiting.pop_back();
 		PrepareViewportData(data);
-		for (RID layer : data->m_canvasLayers)
+		for (RID layer : data->m_render2D.m_canvasLayers)
 		{
 			PrepareCanvasLayerRequests(layer, viewportRID, data);
 		}
 
-		m_renderer->ClearSceneTargets(data);
-		m_renderer->RenderViewport(data, m_cameraOwner.GetOrNull(data->m_camera));
+		ClearSceneTargets(data);
+		RenderViewport(data, m_cameraOwner.GetOrNull(data->m_render3D.m_camera));
 		if (data->m_presentToScreen)
 		{
-			m_renderer->CopyTextureToBackBuffer(data->m_viewportOutputTexture);
+			CopyTextureToBackBuffer(data->m_viewportOutputTexture);
 		}
 
 		completed.push_back(viewportRID);
@@ -678,14 +745,14 @@ void RenderServer::PrepareCanvasItemRequests(
 				unsigned int const byteSize = static_cast<unsigned int>(vertices.size() * sizeof(Vertex));
 				if (command->vertexBuffer == nullptr)
 				{
-					command->vertexBuffer = m_renderer->CreateVertexBuffer(byteSize, sizeof(Vertex));
+					command->vertexBuffer = m_renderBackend->CreateVertexBuffer(byteSize, sizeof(Vertex));
 				}
 				else if (command->vertexBuffer->GetSize() != byteSize)
 				{
 					command->vertexBuffer->Resize(byteSize);
 				}
 
-				m_renderer->CopyCPUToGPU(vertices.data(), byteSize, command->vertexBuffer);
+				m_renderBackend->CopyCPUToGPU(vertices.data(), byteSize, command->vertexBuffer);
 				RenderRequest request;
 				request.m_pass         = RenderRequestPass::UI;
 				request.m_vertexBuffer = command->vertexBuffer;
@@ -801,10 +868,10 @@ void RenderServer::PrepareCanvasItemRequests(
 			unsigned int const byteSize = sizeof(vertices);
 			if (command->vertexBuffer == nullptr)
 			{
-				command->vertexBuffer = m_renderer->CreateVertexBuffer(byteSize, sizeof(Vertex));
+				command->vertexBuffer = m_renderBackend->CreateVertexBuffer(byteSize, sizeof(Vertex));
 			}
 
-			m_renderer->CopyCPUToGPU(vertices, byteSize, command->vertexBuffer);
+			m_renderBackend->CopyCPUToGPU(vertices, byteSize, command->vertexBuffer);
 
 			RenderRequest request;
 			request.m_pass         = RenderRequestPass::UI;
@@ -850,12 +917,12 @@ void RenderServer::PrepareCanvasItemRequests(
 
 void RenderServer::OnWindowResized(int width, int height)
 {
-	m_renderer->ResizeBackBuffer(IntVec2(width, height));
+	m_renderBackend->ResizeBackBuffer(IntVec2(width, height));
 }
 
 RID RenderServer::CreateShader(std::string const& name, std::string const& source, std::string const& sourcePath, ShaderConfig config)
 {
-	ShaderData* shader = m_renderer->CreateShader(name, source, sourcePath);
+	ShaderData* shader = m_renderBackend->CreateShader(name, source, sourcePath);
 	if (shader == nullptr)
 	{
 		return RID::Invalid;
@@ -941,7 +1008,7 @@ Ref<ShaderResource> RenderServer::GetBuiltinShaderResource(std::string const& na
 
 RID RenderServer::CreateGPUTexture(char const* name, IntVec2 dimensions, int bytesPerTexel, uint8_t const* data)
 {
-	return m_renderer->CreateGPUTexture(name, dimensions, bytesPerTexel, data);
+	return TextureRegister(m_renderBackend->CreateGPUTexture(name, dimensions, bytesPerTexel, data));
 }
 
 void RenderServer::DestroyTexture(RID texture)
@@ -951,32 +1018,38 @@ void RenderServer::DestroyTexture(RID texture)
 
 VertexBuffer* RenderServer::CreateVertexBuffer(unsigned int size, unsigned int stride)
 {
-	return m_renderer->CreateVertexBuffer(size, stride);
+	return m_renderBackend->CreateVertexBuffer(size, stride);
 }
 
 VertexBuffer* RenderServer::CreateVertexBuffer(void const* data, unsigned int size, unsigned int stride)
 {
-	return m_renderer->CreateVertexBuffer(data, size, stride);
+	return m_renderBackend->CreateVertexBuffer(data, size, stride);
 }
 
 IndexBuffer* RenderServer::CreateIndexBuffer(unsigned int size)
 {
-	return m_renderer->CreateIndexBuffer(size);
+	return m_renderBackend->CreateIndexBuffer(size);
 }
 
 IndexBuffer* RenderServer::CreateIndexBuffer(void const* data, unsigned int size, unsigned int stride)
 {
-	return m_renderer->CreateIndexBuffer(data, size, stride);
+	return m_renderBackend->CreateIndexBuffer(data, size, stride);
 }
 
 void RenderServer::UpdateVertexBuffer(VertexBuffer* buffer, void const* data, unsigned int size)
 {
-	m_renderer->UpdateVertexBuffer(buffer, data, size);
+	if (buffer == nullptr)
+	{
+		return;
+	}
+
+	buffer->Resize(size);
+	m_renderBackend->CopyCPUToGPU(data, size, buffer);
 }
 
 void RenderServer::CopyCPUToGPU(void const* data, unsigned int size, VertexBuffer* buffer)
 {
-	m_renderer->CopyCPUToGPU(data, size, buffer);
+	m_renderBackend->CopyCPUToGPU(data, size, buffer);
 }
 
 RID RenderServer::CanvasItemCreate()
@@ -1236,14 +1309,14 @@ void RenderServer::CanvasLayerSetViewport(RID layer, RID viewport)
 
 	if (ViewportData* oldViewport = m_viewportOwner.GetOrNull(layerData->m_viewport))
 	{
-		auto& layers = oldViewport->m_canvasLayers;
+		auto& layers = oldViewport->m_render2D.m_canvasLayers;
 		layers.erase(std::remove(layers.begin(), layers.end(), layer), layers.end());
 	}
 
 	layerData->m_viewport = viewport;
 	if (ViewportData* newViewport = m_viewportOwner.GetOrNull(viewport))
 	{
-		newViewport->m_canvasLayers.push_back(layer);
+		newViewport->m_render2D.m_canvasLayers.push_back(layer);
 	}
 }
 
@@ -1346,14 +1419,14 @@ void RenderServer::PrepareViewportData(ViewportData* viewportData)
 	}
 
 	// 1) Requests and lights only describe the current frame.
-	viewportData->m_directionalLight = {};
-	viewportData->m_pointLights.clear();
+	viewportData->m_render3D.m_directionalLight = {};
+	viewportData->m_render3D.m_pointLights.clear();
 	for (auto& requests : viewportData->m_renderRequests)
 	{
 		requests.clear();
 	}
 
-	RID           scenarioRID  = viewportData->m_scenario;
+	RID           scenarioRID  = viewportData->m_render3D.m_scenario;
 	ScenarioData* scenarioData = m_scenarioOwner.GetOrNull(scenarioRID);
 
 	if (scenarioData == nullptr)
@@ -1401,17 +1474,17 @@ void RenderServer::PrepareViewportData(ViewportData* viewportData)
 			// e.g. further lights of the Scene stay without a GPU counterpart this frame
 			if (lightData->m_type == LightType::Directional)
 			{
-				if (viewportData->m_directionalLight.m_instance == nullptr)
+				if (viewportData->m_render3D.m_directionalLight.m_instance == nullptr)
 				{
-					viewportData->m_directionalLight = { instance, lightData };
+					viewportData->m_render3D.m_directionalLight = { instance, lightData };
 				}
 
 				break;
 			}
 
-			if (viewportData->m_pointLights.size() < static_cast<size_t>(kMaxPointLights))
+			if (viewportData->m_render3D.m_pointLights.size() < static_cast<size_t>(kMaxPointLights))
 			{
-				viewportData->m_pointLights.push_back({ instance, lightData });
+				viewportData->m_render3D.m_pointLights.push_back({ instance, lightData });
 			}
 
 			break;
@@ -1527,20 +1600,19 @@ RID RenderServer::PrepareMaterial(MaterialResource& resource)
 	if (!m_materialOwner.Exist(resource.m_materialRID))
 	{
 		resource.m_materialRID = m_materialOwner.CreateRID();
+		resource.m_renderDirty = true;
 		m_materialSources[resource.m_materialRID] = resource.GetObjectID();
 	}
 	auto& material = *m_materialOwner.GetOrNull(resource.m_materialRID);
 	RID shader = resource.m_shaderResource.IsValid() && !resource.m_shaderResource->IsEmpty()
 		? resource.m_shaderResource->GetShaderRID() : m_defaultUnlit->GetShaderRID();
-	uint64_t revision = resource.m_shaderResource.IsValid() ? resource.m_shaderResource->GetRevision() : 0;
-	if (material.m_revision == resource.m_renderRevision && material.m_shaderRevision == revision && material.m_shader == shader)
+	if (!resource.m_renderDirty && material.m_shader == shader)
 	{
 		return resource.m_materialRID;
 	}
 	material = {};
 	material.m_shader = shader;
-	material.m_revision = resource.m_renderRevision;
-	material.m_shaderRevision = revision;
+	resource.m_renderDirty = false;
 	if (resource.m_shaderResource.IsValid())
 	{
 		for (auto const& uniform : resource.m_shaderResource->GetUniforms())
@@ -1633,7 +1705,7 @@ void RenderServer::FreeIndexBuffer(RID indexBuffer)
 
 bool RenderServer::PrepareMeshData(MeshData& data, MeshResource const& meshResource)
 {
-	// 1) Nothing can be uploaded while the Renderer is down.
+	// 1) Nothing can be uploaded while the Backend is down.
 	// 2) A refresh must not keep the GPU buffers of the previous upload alive.
 	if (!m_started)
 	{
@@ -1651,7 +1723,7 @@ bool RenderServer::PrepareMeshData(MeshData& data, MeshResource const& meshResou
 		return false;
 	}
 
-	VertexBuffer* vertexBuffer = m_renderer->CreateVertexBuffer(
+	VertexBuffer* vertexBuffer = m_renderBackend->CreateVertexBuffer(
 		meshResource.m_vertices.data(),
 		meshResource.m_vertexCount * meshResource.m_vertexStride,
 		meshResource.m_vertexStride);
@@ -1663,7 +1735,7 @@ bool RenderServer::PrepareMeshData(MeshData& data, MeshResource const& meshResou
 
 	data.m_vertexBufferRID = RegisterVertexBuffer(vertexBuffer);
 
-	IndexBuffer* indexBuffer = m_renderer->CreateIndexBuffer(
+	IndexBuffer* indexBuffer = m_renderBackend->CreateIndexBuffer(
 		meshResource.m_indices.data(),
 		meshResource.m_indexCount * meshResource.m_indexStride,
 		meshResource.m_indexStride);
@@ -1786,7 +1858,7 @@ RID RenderServer::TextureCreateRenderTarget(char const* name, IntVec2 dimensions
 		return RID::Invalid;
 	}
 
-	return m_renderer->CreateRenderTargetTexture(name, dimensions);
+	return CreateRenderTargetTexture(name, dimensions);
 }
 
 RID RenderServer::ScenarioCreate()
@@ -1813,9 +1885,9 @@ void RenderServer::ScenarioFree(RID scenario)
 	for (RID rid : m_viewportOwner.GetRIDList())
 	{
 		ViewportData* viewport = m_viewportOwner.GetOrNull(rid);
-		if (viewport->m_scenario == scenario)
+		if (viewport->m_render3D.m_scenario == scenario)
 		{
-			viewport->m_scenario = RID::Invalid;
+			viewport->m_render3D.m_scenario = RID::Invalid;
 		}
 	}
 
@@ -1904,7 +1976,7 @@ void RenderServer::ViewportSetScenario(RID viewport, RID scenario)
 		return;
 	}
 
-	data->m_scenario = scenario;
+	data->m_render3D.m_scenario = scenario;
 }
 
 void RenderServer::ViewportSetPresentToScreen(RID viewport, bool presentToScreen)
@@ -1988,4 +2060,241 @@ TextureData* ResolveTexture(RID texture)
 {
 	return g_engine != nullptr && g_engine->m_renderServer != nullptr
 		? g_engine->m_renderServer->GetTextureData(texture) : nullptr;
+}
+
+
+void RenderServer::PrepareLightConstants(ViewportData const* viewport)
+{
+	// 1) The shaders read their lights from one constant buffer, so the collected lights are copied in here.
+	// 2) Positional lights land in the omni or the spot array depending on their LightData::m_type.
+	LightConstants lightConstants = {};
+
+	Viewport3DData::LightInstance const& directionalLight = viewport->m_render3D.m_directionalLight;
+	if (directionalLight.m_instance != nullptr)
+	{
+		GPUDirectionalLight& gpuLight = lightConstants.m_directionalLight;
+
+		gpuLight.m_direction = directionalLight.m_instance->m_transform.GetIBasis3D().GetNormalized();
+		gpuLight.m_intensity = directionalLight.m_lightData->m_intensity;
+		gpuLight.m_color     = Vector3(
+			directionalLight.m_lightData->m_color.r,
+			directionalLight.m_lightData->m_color.g,
+			directionalLight.m_lightData->m_color.b);
+	}
+
+	for (Viewport3DData::LightInstance const& lightInstance : viewport->m_render3D.m_pointLights)
+	{
+		LightData const& lightData = *lightInstance.m_lightData;
+		Matrix4x4 const& transform = lightInstance.m_instance->m_transform;
+
+		// Lights beyond the shader arrays are dropped, because the counts would otherwise overrun them.
+		if (lightData.m_type == LightType::Spot)
+		{
+			if (lightConstants.m_spotLightCount >= kMaxSpotLights)
+			{
+				continue;
+			}
+
+			GPUSpotLight& gpuLight = lightConstants.m_spotLights[lightConstants.m_spotLightCount++];
+
+			gpuLight.m_position        = transform.GetTranslation3D();
+			gpuLight.m_range           = lightData.m_range;
+			gpuLight.m_direction       = transform.GetIBasis3D().GetNormalized();
+			gpuLight.m_intensity       = lightData.m_intensity;
+			gpuLight.m_color           = Vector3(lightData.m_color.r, lightData.m_color.g, lightData.m_color.b);
+			gpuLight.m_attenuation     = lightData.m_attenuation;
+			gpuLight.m_spotAngle       = lightData.m_spotAngle;
+			gpuLight.m_spotAttenuation = lightData.m_spotAttenuation;
+			continue;
+		}
+
+		if (lightConstants.m_pointLightCount >= kMaxPointLights)
+		{
+			continue;
+		}
+
+		GPUOmniLight& gpuLight = lightConstants.m_pointLights[lightConstants.m_pointLightCount++];
+
+		gpuLight.m_position    = transform.GetTranslation3D();
+		gpuLight.m_range       = lightData.m_range;
+		gpuLight.m_color       = Vector3(lightData.m_color.r, lightData.m_color.g, lightData.m_color.b);
+		gpuLight.m_intensity   = lightData.m_intensity;
+		gpuLight.m_attenuation = lightData.m_attenuation;
+	}
+
+	m_renderBackend->UpdateAndBindConstantBuffer(BuiltinConstantBufferType::Light, lightConstants);
+}
+
+void RenderServer::ExecuteRenderRequest(RenderRequest const& request)
+{
+	MaterialData* material = GetMaterialData(request.m_material);
+	if (material == nullptr)
+	{
+		return;
+	}
+
+	if (!m_renderBackend->BindMaterial(
+		*material, request.m_textureOverrides,
+		m_defaultWhiteTexture, m_defaultNormalTexture, m_defaultSGETexture))
+	{
+		return;
+	}
+
+	ModelConstants modelData;
+	modelData.m_modelToWorld = request.m_modelToWorld;
+	modelData.m_modelColor[0] = material->m_tint.r;
+	modelData.m_modelColor[1] = material->m_tint.g;
+	modelData.m_modelColor[2] = material->m_tint.b;
+	modelData.m_modelColor[3] = material->m_tint.a;
+	m_renderBackend->UpdateAndBindConstantBuffer(BuiltinConstantBufferType::Model, modelData);
+
+	if (request.m_indexBuffer != nullptr)
+	{
+		m_renderBackend->DrawIndexedVertexBuffer(request.m_vertexBuffer, request.m_indexBuffer);
+	}
+	else if (request.m_vertexBuffer != nullptr)
+	{
+		m_renderBackend->DrawVertexBuffer(request.m_vertexBuffer);
+	}
+}
+
+void RenderServer::ResizeViewport(ViewportData* viewport, IntVec2 dimensions)
+{
+	if (viewport == nullptr)
+	{
+		return;
+	}
+
+	if (dimensions.x <= 0 || dimensions.y <= 0)
+	{
+		return;
+	}
+
+	viewport->m_outputResolution = dimensions;
+	viewport->m_outputRect = AABB2(Vector2::Zero, (Vector2)dimensions);
+	auto refresh = [&](RID& target, char const* name, bool depth = false)
+	{
+		RID replacement = depth ? CreateDepthStencilTexture(name, dimensions) : CreateRenderTargetTexture(name, dimensions);
+		if (!replacement.IsValid())
+		{
+			return;
+		}
+		auto* old = ResolveTexture(target);
+		if (old != nullptr)
+		{
+			old->Swap(*ResolveTexture(replacement));
+			DestroyTexture(replacement);
+		}
+		else
+		{
+			target = replacement;
+		}
+	};
+	refresh(viewport->m_viewportOutputTexture, "ViewportOutput");
+	refresh(viewport->m_render3D.m_sceneColorTexture, "SceneColor");
+	refresh(viewport->m_render3D.m_sceneDepthTexture, "SceneDepth", true);
+	refresh(viewport->m_render3D.m_sceneNormalTexture, "SceneNormal");
+	// refresh(viewport->m_render3D.m_pingTexture, "Ping");
+	// refresh(viewport->m_render3D.m_pongTexture, "Pong");
+
+	m_renderBackend->ClearRenderTarget(viewport->m_render3D.m_sceneNormalTexture, Color(128.f / 255.f, 128.f / 255.f, 128.f / 255.f, 1.f));
+	m_renderBackend->ClearDepthStencil(viewport->m_render3D.m_sceneDepthTexture);
+}
+
+void RenderServer::DestroyViewportResources(ViewportData* viewport)
+{
+	if (viewport == nullptr)
+	{
+		return;
+	}
+
+	// Keep destruction centralized so every raw pointer is cleared immediately.
+	RID* textures[] = {
+		&viewport->m_viewportOutputTexture, &viewport->m_render3D.m_sceneColorTexture, &viewport->m_render3D.m_sceneDepthTexture,
+		&viewport->m_render3D.m_sceneNormalTexture,    &viewport->m_render3D.m_pingTexture,       &viewport->m_render3D.m_pongTexture,
+	};
+
+	for (RID* texture : textures)
+	{
+		if (texture->IsValid())
+		{
+			DestroyTexture(*texture);
+			*texture = RID::Invalid;
+		}
+	}
+}
+
+void RenderServer::ClearSceneTargets(ViewportData* viewport)
+{
+	if (viewport == nullptr)
+	{
+		return;
+	}
+
+	m_renderBackend->ClearRenderTarget(viewport->m_viewportOutputTexture, viewport->m_clearColor);
+	m_renderBackend->ClearRenderTarget(viewport->m_render3D.m_sceneColorTexture, viewport->m_clearColor);
+	m_renderBackend->ClearRenderTarget(viewport->m_render3D.m_sceneNormalTexture, Color(128.f / 255.f, 128.f / 255.f, 128.f / 255.f, 1.f));
+	m_renderBackend->ClearDepthStencil(viewport->m_render3D.m_sceneDepthTexture);
+}
+
+void RenderServer::CopyTextureToBackBuffer(RID colorTexture)
+{
+	if (!colorTexture.IsValid())
+	{
+		return;
+	}
+	m_renderBackend->UnbindAllShaderResourceViews();
+	m_renderBackend->BindBackBuffer();
+	m_renderBackend->SetViewport(g_engine->m_windowSystem->GetClientDimensions());
+	m_renderBackend->BindPostProcessInputs(colorTexture, m_defaultWhiteTexture, m_defaultNormalTexture);
+	RID copyShader = m_copyShader;
+	m_renderBackend->DrawFullscreenTriangle(copyShader, L"FinalCopyToBackBuffer");
+	m_renderBackend->UnbindAllShaderResourceViews();
+}
+
+RID RenderServer::CreateRenderTargetTexture(char const* name, IntVec2 dimensions)
+{
+	return TextureRegister(m_renderBackend->CreateRenderTargetTexture(name, dimensions));
+}
+
+RID RenderServer::CreateDepthStencilTexture(char const* name, IntVec2 dimensions)
+{
+	return TextureRegister(m_renderBackend->CreateDepthStencilTexture(name, dimensions));
+}
+
+void RenderServer::CopySceneColorToOutput(ViewportData const* viewport)
+{
+	m_renderBackend->UnbindAllShaderResourceViews();
+	m_renderBackend->BindRenderTarget(viewport->m_viewportOutputTexture);
+	m_renderBackend->SetViewport(viewport->m_outputResolution, viewport->m_outputRect.m_mins);
+	m_renderBackend->BindPostProcessInputs(viewport->m_render3D.m_sceneColorTexture, m_defaultWhiteTexture, m_defaultNormalTexture);
+	m_renderBackend->DrawFullscreenTriangle(m_copyShader, L"CopySceneColorToOutput");
+	m_renderBackend->UnbindAllShaderResourceViews();
+}
+
+void RenderServer::RenderViewport(ViewportData* viewport, CameraData* camera)
+{
+	if (viewport == nullptr || !viewport->m_viewportOutputTexture.IsValid())
+	{
+		return;
+	}
+
+	DebugGizmos::PrepareRenderRequests();
+	if (camera != nullptr)
+	{
+		for (auto& requests : viewport->m_renderRequests)
+		{
+			std::stable_sort(requests.begin(), requests.end(), [](RenderRequest const& a, RenderRequest const& b)
+			{
+				return a.m_renderPriority < b.m_renderPriority;
+			});
+		}
+
+		PrepareLightConstants(viewport);
+		m_render3D->Render(viewport, *camera);
+		CopySceneColorToOutput(viewport);
+		m_render3D->RenderOverlay(viewport, *camera);
+	}
+
+	m_render2D->Render(viewport);
 }

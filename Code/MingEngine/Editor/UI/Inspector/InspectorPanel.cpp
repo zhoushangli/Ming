@@ -96,6 +96,7 @@ void InspectorPanel::OnInitialize()
 	actions->AddNode(resourceTools);
 	m_resourceTools = resourceTools;
 	auto* save = EditorPopupUtils::AddButton(resourceTools, "", [this]() { SaveResource(); });
+	m_resourceSave = save;
 	save->SetName("SaveResource");
 	save->SetThemeTypeVariation("EditorInspectorAction");
 	save->SetIcon(GetThemeIcon("Save", "EditorIcons"));
@@ -224,11 +225,18 @@ void InspectorPanel::OnRender(EditorUIContext& context)
 			label = label + String(" *");
 		}
 
+		bool const texture = dynamic_cast<TextureResource*>(m_resource.Get()) != nullptr;
+		if (texture)
+		{
+			VirtualPath const& path = m_resource->GetSourceFilePath().IsValid() ? m_resource->GetSourceFilePath() : m_resource->GetVirtualPath();
+			label = path.GetFileName();
+		}
 		m_objectName->SetText(label);
-		m_objectIcon->SetTexture(GetThemeIcon(node->GetClassName(), "EditorIcons"));
+		m_objectIcon->SetTexture(GetThemeIcon(texture ? "Texture2D" : node->GetClassName(), "EditorIcons"));
 		m_objectIcon->SetTint(EditorIcons::GetIconColor(node->GetClassName(), this));
 	}
 
+	m_resourceSave->SetDisabled(dynamic_cast<TextureResource*>(m_resource.Get()) != nullptr);
 	BuildMaterialPreview();
 	m_content->Refresh();
 	m_content->SetFilter(m_filter->GetText().ToUtf8());
@@ -297,7 +305,7 @@ void InspectorPanel::EditResource(Ref<Resource> const& resource)
 		return;
 	}
 
-	if (!resource->GetVirtualPath().HasExtension(".tres"))
+	if (!resource->GetVirtualPath().HasExtension(".tres") && dynamic_cast<TextureResource*>(resource.Get()) == nullptr)
 	{
 		VirtualPath const& path = resource->GetSourceFilePath().IsValid() ? resource->GetSourceFilePath() : resource->GetVirtualPath();
 		if (path.IsValid())
@@ -364,6 +372,10 @@ bool InspectorPanel::SaveResource()
 	if (!m_resource.IsValid())
 	{
 		return EditorNode::Get()->SaveScene();
+	}
+	if (dynamic_cast<TextureResource*>(m_resource.Get()) != nullptr)
+	{
+		return false;
 	}
 
 	bool const saved = EditorNode::Get()->GetChecker()->SaveResource(m_resource);

@@ -4,7 +4,7 @@
 
 #include "MingEngine/Core/Math/Vector3.hpp"
 #include "MingEngine/Core/Render/Color.hpp"
-#include "MingEngine/Engine/Render/RenderContext.hpp"
+#include "MingEngine/Engine/Render/Render3D/RenderContext3D.hpp"
 
 class Light3D : public VisualInstance3D
 {

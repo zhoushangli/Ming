@@ -6,7 +6,7 @@
 #include "MingEngine/Engine/Render/RenderContext.hpp"
 
 // Camera node that defers aspect ratio to the viewport.
-// Aspect is a viewport property, not a camera property — the Renderer
+// Aspect is a viewport property, not a camera property — Render3D
 // combines it with this camera's CameraData when it builds the Projection.
 
 // Both m_fovDegrees and m_size are measured on the vertical (Y) axis;
@@ -22,7 +22,7 @@ public:
 	~Camera3D() override;
 
 	// RID of the CameraData that mirrors this node on the RenderServer.
-	// e.g. EnterTree binds it to the Viewport so the Renderer can look it up
+	// e.g. EnterTree binds it to the Viewport so the RenderServer can look it up
 	RID GetCameraRID() const { return m_cameraRID; }
 
 	MathRaycastQuery3D BuildRaycastFromMouse(

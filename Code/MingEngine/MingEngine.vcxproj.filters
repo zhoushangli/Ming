@@ -378,7 +378,13 @@
     <ClCompile Include="Engine\Render\Projection.cpp">
       <Filter>Engine\Render</Filter>
     </ClCompile>
-    <ClCompile Include="Engine\Render\Renderer.cpp">
+    <ClCompile Include="Engine\Render\Render2D\Render2D.cpp">
+      <Filter>Engine\Render</Filter>
+    </ClCompile>
+    <ClCompile Include="Engine\Render\Render3D\Render3DPasses.cpp">
+      <Filter>Engine\Render</Filter>
+    </ClCompile>
+    <ClCompile Include="Engine\Render\Render3D\Render3D.cpp">
       <Filter>Engine\Render</Filter>
     </ClCompile>
     <ClCompile Include="Engine\Render\RenderContext.cpp">
@@ -980,7 +986,19 @@
     <ClInclude Include="Engine\Render\RenderContext.hpp">
       <Filter>Engine\Render</Filter>
     </ClInclude>
-    <ClInclude Include="Engine\Render\Renderer.hpp">
+    <ClInclude Include="Engine\Render\Render2D\Render2D.hpp">
+      <Filter>Engine\Render</Filter>
+    </ClInclude>
+    <ClInclude Include="Engine\Render\Render3D\Render3DPasses.hpp">
+      <Filter>Engine\Render</Filter>
+    </ClInclude>
+    <ClInclude Include="Engine\Render\Render3D\Render3D.hpp">
+      <Filter>Engine\Render</Filter>
+    </ClInclude>
+    <ClInclude Include="Engine\Render\Render2D\RenderContext2D.hpp">
+      <Filter>Engine\Render</Filter>
+    </ClInclude>
+    <ClInclude Include="Engine\Render\Render3D\RenderContext3D.hpp">
       <Filter>Engine\Render</Filter>
     </ClInclude>
     <ClInclude Include="Engine\Render\SpriteAnimDefinition.hpp">
@@ -1293,6 +1311,9 @@
       <Filter>Scene\GUI</Filter>
     </ClInclude>
     <ClInclude Include="Engine\Render\RenderTypes.hpp">
+      <Filter>Engine\Render</Filter>
+    </ClInclude>
+    <ClInclude Include="Engine\Render\RenderPass.hpp">
       <Filter>Engine\Render</Filter>
     </ClInclude>
     <ClInclude Include="Engine\Render\RenderBackend.hpp">
