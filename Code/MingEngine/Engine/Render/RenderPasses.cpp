@@ -10,20 +10,8 @@ void MainLightShadowCastPass::Record(RenderGraph* graph, RenderFrameData const* 
 		return;
 	}
 
-	Matrix4x4 lightTransform = frame->m_mainLightTransform;
-	lightTransform.SetTranslation3D(Vector3::Zero);
-	
-	CameraData virtualCamera;
-	virtualCamera.m_mode = CameraMode::Orthographic;
-	virtualCamera.m_cameraToWorld = lightTransform;
-	virtualCamera.m_nearZ = 0.1f;
-	virtualCamera.m_farZ = 100.f;
-	virtualCamera.m_size = 20.f;
-
-	Projection lightProjection(virtualCamera, 1.f);
-
 	auto& pass = graph->AddRasterPass("MainLightShadowCast");
-	pass.SetProjection(lightProjection);
+	pass.SetProjection(frame->m_mainLightProjection);
 	pass.SetDepthAttachment(frame->m_mainLightShadowMap, true);
 	pass.DrawRequests(
 		(*frame->m_renderRequests)[static_cast<size_t>(RenderRequestPass::Opaque)],
@@ -41,6 +29,10 @@ void OpaquePass::Record(RenderGraph* graph, RenderFrameData const* frame)
 	pass.SetColorAttachment(0, frame->m_sceneColor);
 	pass.SetColorAttachment(1, frame->m_sceneNormal);
 	pass.SetDepthAttachment(frame->m_sceneDepth);
+	if (frame->m_hasMainLight && frame->m_mainLightShadowMap.IsValid() && frame->m_shadowCastShader.IsValid())
+	{
+		pass.SetTextureInput(RenderPassTextureSlot::MainLightShadow, frame->m_mainLightShadowMap);
+	}
 	pass.DrawRequests((*frame->m_renderRequests)[static_cast<size_t>(RenderRequestPass::Opaque)]);
 }
 
@@ -54,6 +46,10 @@ void TransparentPass::Record(RenderGraph* graph, RenderFrameData const* frame)
 	auto& pass = graph->AddRasterPass("Transparent");
 	pass.SetColorAttachment(0, frame->m_sceneColor);
 	pass.SetDepthAttachment(frame->m_sceneDepth);
+	if (frame->m_hasMainLight && frame->m_mainLightShadowMap.IsValid() && frame->m_shadowCastShader.IsValid())
+	{
+		pass.SetTextureInput(RenderPassTextureSlot::MainLightShadow, frame->m_mainLightShadowMap);
+	}
 	pass.DrawRequests((*frame->m_renderRequests)[static_cast<size_t>(RenderRequestPass::Transparent)]);
 }
 

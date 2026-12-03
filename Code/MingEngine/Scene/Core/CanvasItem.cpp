@@ -4,6 +4,7 @@
 #include "MingEngine/Engine/Render/RenderServer.hpp"
 #include "MingEngine/Scene/Core/CanvasLayer.hpp"
 #include "MingEngine/Scene/Core/Viewport.hpp"
+#include "MingEngine/Scene/Core/SceneTree.hpp"
 
 CanvasItem::CanvasItem()
 {
@@ -98,16 +99,29 @@ bool CanvasItem::IsVisibleInHierarchy() const
 
 void CanvasItem::QueueRedraw()
 {
-	m_redrawPending = true;
-	if (GetSceneTree() == nullptr)
+	if (m_redrawPending)
 	{
 		return;
 	}
 
-	RenderServer* server = g_engine->m_renderServer;
-	server->CanvasItemClear(m_canvasItemRID);
-	Notification(Notification_Draw);
+	m_redrawPending = true;
+	if (GetSceneTree() != nullptr)
+	{
+		GetSceneTree()->QueueCanvasRedraw(GetObjectID());
+	}
+}
+
+void CanvasItem::FlushRedraw()
+{
+	if (!m_redrawPending)
+	{
+		return;
+	}
+
+	// 1) Allow drawing callbacks to request another redraw for the following frame.
 	m_redrawPending = false;
+	g_engine->m_renderServer->CanvasItemClear(m_canvasItemRID);
+	Notification(Notification_Draw);
 }
 
 void CanvasItem::SetMaterial(Ref<MaterialResource> const& material)
@@ -181,15 +195,15 @@ void CanvasItem::OnNotification(int notification)
 		server->CanvasItemSetPosition(m_canvasItemRID, GetLocalPosition());
 		server->CanvasItemSetVisible(m_canvasItemRID, m_visible);
 
-		if (m_redrawPending)
-		{
-			QueueRedraw();
-		}
+		m_redrawPending = false;
+		QueueRedraw();
 
 		break;
 	}
 
 	case Notification_ExitTree:
+		GetSceneTree()->CancelCanvasRedraw(GetObjectID());
+		m_redrawPending = true;
 		server->CanvasItemSetParent(m_canvasItemRID, RID::Invalid);
 		server->CanvasItemSetViewport(m_canvasItemRID, RID::Invalid);
 
@@ -221,6 +235,12 @@ void CanvasItem::SetChildrenClip(bool enabled, Vector2 const& size)
 void CanvasItem::DrawTriangles(std::vector<Vertex> const& vertices)
 {
 	g_engine->m_renderServer->CanvasItemAddTriangles(m_canvasItemRID, vertices);
+}
+
+void CanvasItem::DrawTriangles(std::vector<Vertex> const& vertices, std::vector<unsigned int> const& indices,
+	Ref<TextureResource> const& texture)
+{
+	g_engine->m_renderServer->CanvasItemAddTriangles(m_canvasItemRID, vertices, indices, texture);
 }
 
 void CanvasItem::DrawViewportRect(RID viewport, Rect2 const& rect)

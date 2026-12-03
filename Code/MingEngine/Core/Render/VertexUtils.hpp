@@ -32,6 +32,8 @@ void AddVertsForRing2D(
 void AddVertsForAABB2D(std::vector<Vertex>& verts, AABB2 const& alignedBox, Color color = Color::White);
 void AddVertsForAABB2D(
 	std::vector<Vertex>& verts, AABB2 const& alignedBox, Color color, Vector2 uvAtMins, Vector2 uvAtMaxs);
+void AddVertsForAABB2D(std::vector<Vertex>& verts, std::vector<unsigned int>& indices,
+	AABB2 const& alignedBox, Color color, Vector2 uvAtMins, Vector2 uvAtMaxs);
 void AddVertsForOBB2D(std::vector<Vertex>& verts, OBB2 const& orientedBox, Color color = Color::White);
 void AddVertsForSector2D(
 	std::vector<Vertex>& verts,

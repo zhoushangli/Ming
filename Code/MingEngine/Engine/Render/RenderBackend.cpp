@@ -756,6 +756,7 @@ void RenderBackend::CopyCPUToGPU(const void* data, unsigned int size, VertexBuff
 	memcpy(mapped.pData, data, size);
 
 	m_d3dDeviceContext->Unmap(vertexBuffer->m_buffer, 0);
+	++m_geometryUploadCount;
 }
 
 void RenderBackend::CopyCPUToGPU(const void* data, unsigned int size, ConstantBuffer* constantBuffer)
@@ -796,6 +797,7 @@ void RenderBackend::CopyCPUToGPU(const void* data, unsigned int size, IndexBuffe
 	memcpy(mapped.pData, data, size);
 
 	m_d3dDeviceContext->Unmap(indexBuffer->m_buffer, 0);
+	++m_geometryUploadCount;
 }
 
 void RenderBackend::BeginEvent(std::string const& eventName)
@@ -1164,9 +1166,16 @@ void RenderBackend::DrawFullscreenTriangle(ShaderData* shader, wchar_t const* ev
 
 void RenderBackend::UnbindAllShaderResourceViews()
 {
-	ID3D11ShaderResourceView* nullSrvs[16] = { nullptr };
-	m_d3dDeviceContext->PSSetShaderResources(0, 16, nullSrvs);
-	m_d3dDeviceContext->VSSetShaderResources(0, 16, nullSrvs);
+	ID3D11ShaderResourceView* nullSrvs[RenderPassTextureSlot::Count] = {};
+	m_d3dDeviceContext->PSSetShaderResources(0, RenderPassTextureSlot::Count, nullSrvs);
+	m_d3dDeviceContext->VSSetShaderResources(0, RenderPassTextureSlot::Count, nullSrvs);
+}
+
+void RenderBackend::UnbindMaterialTextures()
+{
+	ID3D11ShaderResourceView* nullSrvs[PostProcessTextureSlot::MaxSamplerSlots] = {};
+	m_d3dDeviceContext->PSSetShaderResources(0, PostProcessTextureSlot::MaxSamplerSlots, nullSrvs);
+	m_d3dDeviceContext->VSSetShaderResources(0, PostProcessTextureSlot::MaxSamplerSlots, nullSrvs);
 }
 
 void RenderBackend::BindBackBuffer()
@@ -1227,9 +1236,7 @@ TextureData* RenderBackend::CreateTextureInternal(
 
 #pragma endregion
 
-bool RenderBackend::BindMaterial(
-	MaterialData const* material,
-	RID defaultWhite, RID defaultNormal, RID defaultSGE)
+bool RenderBackend::BindMaterial(MaterialData const* material)
 {
 	if (material == nullptr)
 	{
@@ -1260,26 +1267,20 @@ bool RenderBackend::BindMaterial(
 		BindConstantBuffer(nullptr, 6);
 	}
 
-	// 1) Reset unused texture slots before applying this draw's bindings.
-	UnbindAllShaderResourceViews();
+	// 1) Reset material slots without disturbing the pass inputs.
+	UnbindMaterialTextures();
 	for (unsigned int slot = 0; slot < PostProcessTextureSlot::MaxSamplerSlots; ++slot)
 	{
 		BindSampler(SamplerMode::POINT_CLAMP, slot);
 	}
-	BindTexture(defaultWhite, SurfaceTextureSlot::Diffuse);
-	BindTexture(defaultNormal, SurfaceTextureSlot::Normal);
-	BindTexture(defaultSGE, SurfaceTextureSlot::SGE);
 	auto bind = [&](MaterialTextureBinding const& binding)
 	{
 		if (binding.m_slot >= PostProcessTextureSlot::MaxSamplerSlots)
 		{
 			return;
 		}
-		RID fallback = binding.m_slot == SurfaceTextureSlot::Normal ? defaultNormal
-			: binding.m_slot == SurfaceTextureSlot::SGE ? defaultSGE : defaultWhite;
-		TextureData* texture = ResolveTexture(binding.m_texture);
-		BindTexture(texture != nullptr ? texture : ResolveTexture(fallback), binding.m_slot);
-		BindSampler(texture != nullptr ? binding.m_samplerMode : SamplerMode::POINT_CLAMP, binding.m_slot);
+		BindTexture(ResolveTexture(binding.m_texture), binding.m_slot);
+		BindSampler(binding.m_samplerMode, binding.m_slot);
 	};
 	for (auto const& binding : material->m_textures)
 	{

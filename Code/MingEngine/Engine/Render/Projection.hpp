@@ -9,7 +9,11 @@ struct CameraData;
 class Projection
 {
 public:
-	// Use a top-left origin with Y down for orthographic UI when yDown is true.
+	// Default to identity transforms when no camera is configured or a fullscreen pass does not use one.
+	// e.g. Projection projection; RenderGraph::Reset() restores this default.
+	Projection() = default;
+
+	// Use +X forward and +Z up for 3D; yDown selects top-left orthographic UI coordinates instead.
 	// e.g. Projection uiProjection(uiCameraData, aspect, true)
 	Projection(CameraData const& camera, float aspect, bool yDown = false);
 

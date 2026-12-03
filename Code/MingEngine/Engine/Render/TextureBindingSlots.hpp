@@ -16,6 +16,12 @@ static const unsigned int SGE     = 2;
 static const unsigned int Count   = 3;
 } // namespace SurfaceTextureSlot
 
+namespace RenderPassTextureSlot
+{
+static const unsigned int MainLightShadow = 16;
+static const unsigned int Count = 17;
+}
+
 namespace PostProcessTextureSlot
 {
 static const unsigned int Color            = 0;

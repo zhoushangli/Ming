@@ -4,6 +4,8 @@
 #include "MingEngine/Core/Math/Rect2.hpp"
 #include "MingEngine/Core/Render/Vertex.hpp"
 #include "MingEngine/Engine/Render/VertexBuffer.hpp"
+#include "MingEngine/Engine/Render/IndexBuffer.hpp"
+#include "MingEngine/Scene/Resource/TextureResource.hpp"
 #include "MingEngine/Scene/Resource/MaterialResource.hpp"
 
 #include <vector>
@@ -13,20 +15,35 @@ struct CanvasItemData
 public:
 	struct Command
 	{
+	public:
 		enum Type
 		{
 			TYPE_RECT,
 			TYPE_TRIANGLES,
 		};
 
+	public:
+		virtual ~Command()
+		{
+			delete vertexBuffer;
+			delete indexBuffer;
+		}
+
+	public:
 		Type          type;
 		VertexBuffer* vertexBuffer = nullptr;
-
-		virtual ~Command() { delete vertexBuffer; }
+		IndexBuffer*  indexBuffer  = nullptr;
+		bool          isDirty      = true;
+		bool          hasGeometry  = false;
+		std::vector<unsigned int> uploadedIndices;
 	};
 
 	struct CommandRect : Command
 	{
+	public:
+		CommandRect() { type = TYPE_RECT; }
+
+	public:
 		Rect2 rect;
 		Color color           = Color::White;
 		RID   texture         = RID::Invalid;
@@ -36,14 +53,18 @@ public:
 		Rect2 sourceRect;
 		bool  hasRegion = false;
 
-		CommandRect() { type = TYPE_RECT; }
+		IntVec2 cachedTextureSize = IntVec2::Zero;
 	};
 
 	struct CommandTriangles : Command
 	{
+	public:
 		CommandTriangles() { type = TYPE_TRIANGLES; }
 
-		std::vector<Vertex> vertices;
+	public:
+		std::vector<Vertex>       vertices;
+		std::vector<unsigned int> indices;
+		Ref<TextureResource>      texture;
 	};
 
 public:
@@ -81,6 +102,11 @@ public:
 	TextureRepeat         m_textureRepeat = TextureRepeat::Inherit;
 	bool                  m_visible       = true;
 	std::vector<Command*> m_commands;
+
+	Vector2 m_cachedPosition = Vector2::Zero;
+	AABB2 m_cachedClip;
+	bool m_cachedHasClip = false;
+	bool m_geometryStateValid = false;
 };
 
 struct CanvasLayerData
@@ -97,5 +123,4 @@ public:
 struct Viewport2DData
 {
 	std::vector<RID> m_canvasLayers;
-	std::vector<VertexBuffer*> m_batchBuffers;
 };

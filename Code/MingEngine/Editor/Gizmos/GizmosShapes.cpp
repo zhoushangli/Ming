@@ -112,8 +112,8 @@ EditorWorldGrid3D::EditorWorldGrid3D()
 	UploadGeometry(
 		"GizmosGrid",
 		BuiltinShaders::GizmosGrid,
-		RenderRequestPass::Opaque,
-		DepthMode::READ_WRITE_LESS_EQUAL);
+		RenderRequestPass::Transparent,
+		DepthMode::READ_ONLY_LESS_EQUAL);
 }
 
 EditorWorldAxis3D::EditorWorldAxis3D(Vector3 const& axisStart, Vector3 const& axisEnd, Color const& color)
@@ -138,6 +138,6 @@ EditorWorldAxis3D::EditorWorldAxis3D(Vector3 const& axisStart, Vector3 const& ax
 	UploadGeometry(
 		"GizmosAxis",
 		BuiltinShaders::GizmosAxis,
-		RenderRequestPass::Opaque,
-		DepthMode::READ_WRITE_LESS_EQUAL);
+		RenderRequestPass::Transparent,
+		DepthMode::READ_ONLY_LESS_EQUAL);
 }

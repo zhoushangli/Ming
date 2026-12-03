@@ -1,4 +1,5 @@
 #include "MingEngine/Scene/GUI/Button.hpp"
+#include "MingEngine/Core/Render/VertexUtils.hpp"
 
 #include "MingEngine/Scene/GUI/ThemeDatabase.hpp"
 
@@ -229,6 +230,16 @@ void Button::DrawContent(Color const& color)
 		return;
 	}
 
+	std::vector<Vertex> vertices;
+	std::vector<unsigned int> indices;
+	Ref<TextureResource> atlas;
+	auto flushText = [&]()
+	{
+		DrawTriangles(vertices, indices, atlas);
+		vertices.clear();
+		indices.clear();
+	};
+
 	float const textLeft = offset.x;
 	offset.y += (contentSize.y - height) * 0.5f + line.m_config.m_ascent;
 	for (TextLineGlyph const& glyph : line.m_glyphs)
@@ -248,7 +259,7 @@ void Button::DrawContent(Color const& color)
 			std::round(target.m_position.y + global.y) - global.y);
 		target.m_size = Vector2(static_cast<float>(bitmap.m_width), static_cast<float>(bitmap.m_height));
 		Rect2 source;
-		source.m_position = Vector2::Zero;
+		source.m_position = texture->m_sourceRect.m_position;
 		source.m_size     = target.m_size;
 		if (m_clipText)
 		{
@@ -261,14 +272,26 @@ void Button::DrawContent(Color const& color)
 				continue;
 			}
 
-			source.m_position = start - target.m_position;
+			source.m_position += start - target.m_position;
 			source.m_size     = end - start;
 			target.m_position = start;
 			target.m_size     = source.m_size;
 		}
 
-		DrawTextureRectRegion(texture->m_texture, target, source, color);
+		if (atlas != texture->m_texture)
+		{
+			flushText();
+			atlas = texture->m_texture;
+		}
+		IntVec2 const dimensions = atlas->GetDimensions();
+		Vector2 const uvMin(source.m_position.x / dimensions.x, source.m_position.y / dimensions.y);
+		Vector2 const uvMax((source.m_position.x + source.m_size.x) / dimensions.x,
+			(source.m_position.y + source.m_size.y) / dimensions.y);
+		AddVertsForAABB2D(vertices, indices, AABB2(target.m_position, target.m_position + target.m_size),
+			color, uvMin, uvMax);
 	}
+
+	flushText();
 }
 
 void Button::OnNotification(int notification)

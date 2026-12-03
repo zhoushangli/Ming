@@ -210,6 +210,36 @@ cbuffer LightConstants : register(b1)
     SpotLight SpotLights[MAX_SPOT_LIGHTS];
 };
 
+cbuffer ShadowConstants : register(b7)
+{
+    float4x4 WorldToLightClipTransform;
+    float ShadowDepthBias;
+    int ShadowEnabled;
+    float2 ShadowPadding;
+};
+
+Texture2D<float> MainLightShadowTexture : register(t16);
+
+float ComputeShadowFactor(float3 worldPosition)
+{
+    float visibility = 1.f;
+    if (ShadowEnabled != 0)
+    {
+        float4 lightClip = mul(WorldToLightClipTransform, float4(worldPosition, 1.f));
+        if (lightClip.w > 0.f)
+        {
+            float3 lightNdc = lightClip.xyz / lightClip.w;
+            float2 uv = float2(lightNdc.x * 0.5f + 0.5f, 0.5f - lightNdc.y * 0.5f);
+            if (all(uv >= 0.f) && all(uv <= 1.f) && lightNdc.z >= 0.f && lightNdc.z <= 1.f)
+            {
+                float depth = MainLightShadowTexture.SampleLevel(PointClampSampler, uv, 0.f);
+                visibility = lightNdc.z <= depth + ShadowDepthBias ? 1.f : 0.f;
+            }
+        }
+    }
+    return visibility;
+}
+
 struct LightingResult
 {
     float3 diffuse;
@@ -252,7 +282,7 @@ float3 ComputeDiffuse(float3 worldPos, float3 worldNormal)
 
     float3 sunLightDir = normalize(-directionalLight.Direction);
     float NdotSunDir = saturate(dot(normal, sunLightDir));
-    float3 sunDiffuse = NdotSunDir * directionalLight.Intensity * directionalLight.Color;
+    float3 sunDiffuse = ComputeShadowFactor(worldPos) * NdotSunDir * directionalLight.Intensity * directionalLight.Color;
 
     float3 pointAccum = 0.0f;
     for (int pointLightIndex = 0; pointLightIndex < NumPointLights; ++pointLightIndex)
@@ -369,7 +399,7 @@ float3 ComputeSpecular(float3 worldPos, float3 worldNormal, float3 viewDir, floa
         }
     }
 
-    return sunSpecular + pointAccum + spotAccum;
+    return ComputeShadowFactor(worldPos) * sunSpecular + pointAccum + spotAccum;
 }
 
 LightingResult ComputeLighting(float3 worldPos, float3 worldNormal, float3 viewDir, float strength = 0.f, float glossiness = 0.f)

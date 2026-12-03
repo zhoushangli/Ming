@@ -94,12 +94,21 @@ std::vector<int> TextServer::GetWordBreaks(String const& text)
 
 struct FontData
 {
+	struct AtlasPage
+	{
+		Ref<TextureResource> m_texture;
+		int                  m_nextX     = 0;
+		int                  m_nextY     = 0;
+		int                  m_rowHeight = 0;
+	};
+
 	std::vector<uint8_t> m_bytes;
 	stbtt_fontinfo       m_info     = {};
 	bool                 m_sizeInEm = false;
 
 	// map<pair<fontSize, glyphIndex>, CachedGlyph>
 	std::map<std::pair<int, int>, GlyphTexture> m_glyphCache;
+	std::map<int, std::vector<AtlasPage>> m_atlasPages;
 };
 
 namespace
@@ -158,36 +167,92 @@ GlyphTexture const* TextServer::GetOrCreateGlyphTexture(RID font, int glyphIndex
 		return &cached->second;
 	}
 
-	GlyphImage           bitmap = RasterizeGlyph(font, glyphIndex, static_cast<float>(fontSize));
+	GlyphImage bitmap = RasterizeGlyph(font, glyphIndex, static_cast<float>(fontSize));
 	Ref<TextureResource> texture;
+	Rect2 sourceRect;
 
 	if (bitmap.m_width > 0 && bitmap.m_height > 0)
 	{
-		std::vector<uint8_t> rgba(bitmap.m_pixels.size() * 4);
-		for (size_t i = 0; i < bitmap.m_pixels.size(); ++i)
+		// 1) Reserve a padded rectangle without moving previously cached glyphs.
+		int const width = bitmap.m_width + 2;
+		int const height = bitmap.m_height + 2;
+		auto& pages = data->m_atlasPages[fontSize];
+		FontData::AtlasPage newPage;
+		FontData::AtlasPage* page = pages.empty() ? &newPage : &pages.back();
+		IntVec2 dimensions = page->m_texture.IsValid() ? page->m_texture->GetDimensions() : IntVec2::Zero;
+		int x = page->m_nextX;
+		int y = page->m_nextY;
+		int rowHeight = page->m_rowHeight;
+		if (x + width > dimensions.x)
 		{
-			rgba[i * 4 + 0] = 255;
-			rgba[i * 4 + 1] = 255;
-			rgba[i * 4 + 2] = 255;
-			rgba[i * 4 + 3] = bitmap.m_pixels[i];
+			x = 0;
+			y += rowHeight;
+			rowHeight = 0;
+		}
+		if (width > dimensions.x || y + height > dimensions.y)
+		{
+			page = &newPage;
+			dimensions = IntVec2(std::max(1024, width), std::max(1024, height));
+			x = 0;
+			y = 0;
+			rowHeight = 0;
 		}
 
+		// 2) Prepare a full CPU image, keeping transparent white padding around each glyph.
+		std::vector<uint8_t> rgba(static_cast<size_t>(dimensions.x) * dimensions.y * 4, 255);
+		if (page->m_texture.IsValid())
+		{
+			Image const* image = page->m_texture->GetImage().Get();
+			std::copy_n(image->GetRawData(), rgba.size(), rgba.data());
+		}
+		else
+		{
+			for (size_t index = 3; index < rgba.size(); index += 4)
+			{
+				rgba[index] = 0;
+			}
+		}
+		for (int row = 0; row < bitmap.m_height; ++row)
+		{
+			for (int column = 0; column < bitmap.m_width; ++column)
+			{
+				size_t const target = (static_cast<size_t>(y + 1 + row) * dimensions.x + x + 1 + column) * 4;
+				rgba[target + 3] = bitmap.m_pixels[static_cast<size_t>(row) * bitmap.m_width + column];
+			}
+		}
 		Ref<Image> image = CreateRef<Image>();
-		if (!image->LoadFromRGBA8(IntVec2(bitmap.m_width, bitmap.m_height), std::move(rgba)))
+		if (!image->LoadFromRGBA8(dimensions, std::move(rgba)))
 		{
 			return nullptr;
 		}
 
-		texture = CreateRef<TextureResource>();
-		texture->SetName("Glyph");
+		// 3) Refresh the whole texture while preserving its RID, then commit the allocation.
+		texture = page->m_texture;
+		if (!texture.IsValid())
+		{
+			texture = CreateRef<TextureResource>();
+			texture->SetName("GlyphAtlas");
+		}
+		Ref<Image> previousImage = texture->m_image;
 		texture->m_image = std::move(image);
 		if (!texture->InitGPUResources())
 		{
+			texture->m_image = std::move(previousImage);
 			return nullptr;
 		}
+		page->m_texture = texture;
+		page->m_nextX = x + width;
+		page->m_nextY = y;
+		page->m_rowHeight = std::max(rowHeight, height);
+		if (page == &newPage)
+		{
+			pages.push_back(std::move(newPage));
+		}
+		sourceRect.m_position = Vector2(static_cast<float>(x + 1), static_cast<float>(y + 1));
+		sourceRect.m_size = Vector2(static_cast<float>(bitmap.m_width), static_cast<float>(bitmap.m_height));
 	}
 
-	data->m_glyphCache[key] = GlyphTexture{ std::move(bitmap), std::move(texture) };
+	data->m_glyphCache[key] = GlyphTexture{ std::move(bitmap), std::move(texture), sourceRect };
 	return &data->m_glyphCache[key];
 }
 

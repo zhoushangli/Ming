@@ -82,7 +82,15 @@ void MeshInstance3D::BindMethods()
 {
 	ClassDatabase::BindMethod("SetMaterialOverride", &MeshInstance3D::SetMaterialOverride, { "material" });
 	ClassDatabase::BindMethod("GetMaterialOverride", &MeshInstance3D::GetMaterialOverride, {});
-	ADD_PROPERTY(PropertyInfo(Variant::Type::ObjectPtr, "material_override", PropertyInfo::Hint::ResourceType, "MaterialResource", PropertyInfo::UsageFlags::Default), "SetMaterialOverride", "GetMaterialOverride");
+	ADD_PROPERTY(
+		PropertyInfo(
+			Variant::Type::ObjectPtr,
+			"material_override",
+			PropertyInfo::Hint::ResourceType,
+			"MaterialResource",
+			PropertyInfo::UsageFlags::Default),
+		"SetMaterialOverride",
+		"GetMaterialOverride");
 
 	ClassDatabase::BindMethod("SetMeshResource", &MeshInstance3D::SetMeshResource, { "meshResource" });
 	ClassDatabase::BindMethod("GetMeshResource", &MeshInstance3D::GetMeshResource, {});
@@ -167,7 +175,8 @@ Ref<MeshResource> MeshInstance3D::GetMeshResource() const
 
 void MeshInstance3D::SetMaterialOverride(Ref<MaterialResource> const& material)
 {
-	ERR_FAIL_COND_MSG(material.IsValid() && dynamic_cast<StandardMaterial2D*>(material.Get()) != nullptr,
+	ERR_FAIL_COND_MSG(
+		material.IsValid() && dynamic_cast<StandardMaterial2D*>(material.Get()) != nullptr,
 		"3D geometry cannot use a StandardMaterial2D.");
 	m_materialOverride = material;
 	SyncMeshBase();

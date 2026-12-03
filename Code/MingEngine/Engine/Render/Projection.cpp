@@ -9,32 +9,32 @@ namespace
 {
 
 // clang-format off
-Matrix4x4 const kCameraToRenderTransform_Perspective = Matrix4x4(
+Matrix4x4 const kCameraToRenderTransform3D = Matrix4x4(
 	0.f, -1.f, 0.f, 0.f, 
 	0.f, 0.f, 1.f, 0.f, 
 	1.f, 0.f, 0.f, 0.f, 
 	0.f, 0.f, 0.f, 1.f);
 // clang-format on
 
-// Orthographic cameras cover (0,0) to (size * aspect, size).
-// e.g. size 10 with aspect 2 covers x in [0, 20] and y in [0, 10]
+// Center 3D orthographic views; UI views cover a top-left rectangle with Y down.
+// e.g. size 10 and aspect 2 give 3D render bounds [-10, 10] by [-5, 5].
 Matrix4x4 MakeOrthographicProjection(CameraData const& camera, float aspect, bool yDown)
 {
 	return Matrix4x4::MakeOrthoProjection(
-		0.f,
-		camera.m_size * aspect,
-		yDown ? camera.m_size : 0.f,
-		yDown ? 0.f : camera.m_size,
+		yDown ? 0.f : -camera.m_size * aspect * 0.5f,
+		yDown ? camera.m_size * aspect : camera.m_size * aspect * 0.5f,
+		yDown ? camera.m_size : -camera.m_size * 0.5f,
+		yDown ? 0.f : camera.m_size * 0.5f,
 		camera.m_nearZ,
 		camera.m_farZ);
 }
 
 Matrix4x4 MakeOrthographicInverseProjection(CameraData const& camera, float aspect, bool yDown)
 {
-	float l = 0.f;
-	float r = camera.m_size * aspect;
-	float b = yDown ? camera.m_size : 0.f;
-	float t = yDown ? 0.f : camera.m_size;
+	float l = yDown ? 0.f : -camera.m_size * aspect * 0.5f;
+	float r = yDown ? camera.m_size * aspect : camera.m_size * aspect * 0.5f;
+	float b = yDown ? camera.m_size : -camera.m_size * 0.5f;
+	float t = yDown ? 0.f : camera.m_size * 0.5f;
 	float n = camera.m_nearZ;
 	float f = camera.m_farZ;
 
@@ -78,7 +78,7 @@ Matrix4x4 MakePerspectiveInverseProjection(CameraData const& camera, float aspec
 } // namespace
 
 // Every matrix is derived once so camera binding and post process share one result.
-// e.g. a Perspective camera gets kCameraToRenderTransform_Perspective, an Orthographic one gets Identity
+// e.g. both 3D camera modes use kCameraToRenderTransform3D; orthographic UI uses Identity.
 Projection::Projection(CameraData const& camera, float aspect, bool yDown)
 	: m_nearZ(camera.m_nearZ), m_farZ(camera.m_farZ)
 {
@@ -87,7 +87,7 @@ Projection::Projection(CameraData const& camera, float aspect, bool yDown)
 
 	bool const isPerspective = camera.m_mode == CameraMode::Perspective;
 
-	m_cameraToRender = isPerspective ? kCameraToRenderTransform_Perspective : Matrix4x4::Identity;
+	m_cameraToRender = isPerspective || !yDown ? kCameraToRenderTransform3D : Matrix4x4::Identity;
 	m_renderToClip =
 		isPerspective ? MakePerspectiveProjection(camera, aspect) : MakeOrthographicProjection(camera, aspect, yDown);
 

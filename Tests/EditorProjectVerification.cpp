@@ -1636,6 +1636,8 @@ void NestedInspector(bool preview)
 	}
 
 	glfwHideWindow(app.GetEngine()->m_windowSystem->GetGLFWWindow());
+	// 1) Drain native focus-loss events before injecting focus for the hidden-window checks.
+	app.RunFrame();
 	auto* viewport = static_cast<Viewport*>(editor->GetSceneTree()->GetRoot());
 	InputEvent focus;
 	focus.m_type = InputEventType::WindowFocus;

@@ -64,6 +64,40 @@ const uint8_t kDefaultSGETexture[16] =
 
 namespace
 {
+void UploadCanvasGeometry(RenderBackend& backend, CanvasItemData::Command& command,
+	std::vector<Vertex> const& vertices, std::vector<unsigned int> const& indices)
+{
+	command.hasGeometry = !vertices.empty();
+	if (command.hasGeometry)
+	{
+		unsigned int const byteSize = static_cast<unsigned int>(vertices.size() * sizeof(Vertex));
+		if (command.vertexBuffer == nullptr)
+		{
+			command.vertexBuffer = backend.CreateVertexBuffer(byteSize, sizeof(Vertex));
+		}
+		else if (command.vertexBuffer->GetSize() != byteSize)
+		{
+			command.vertexBuffer->Resize(byteSize);
+		}
+		backend.CopyCPUToGPU(vertices.data(), byteSize, command.vertexBuffer);
+		if (!indices.empty() && (command.indexBuffer == nullptr || command.uploadedIndices != indices))
+		{
+			unsigned int const indexBytes = static_cast<unsigned int>(indices.size() * sizeof(unsigned int));
+			if (command.indexBuffer == nullptr)
+			{
+				command.indexBuffer = backend.CreateIndexBuffer(indexBytes);
+			}
+			else if (command.indexBuffer->GetSize() != indexBytes)
+			{
+				command.indexBuffer->Resize(indexBytes);
+			}
+			backend.CopyCPUToGPU(indices.data(), indexBytes, command.indexBuffer);
+		}
+		command.uploadedIndices = indices;
+	}
+	command.isDirty = false;
+}
+
 Vertex InterpolateCanvasVertex(Vertex const& a, Vertex const& b, float t)
 {
 	auto channel = [t](float x, float y)
@@ -614,12 +648,10 @@ void RenderServer::Render()
 
 		visiting.pop_back();
 		PrepareViewportData(data);
-		CanvasBatch batch;
 		for (RID layer : data->m_render2D.m_canvasLayers)
 		{
-			PrepareCanvasLayerRequests(layer, viewportRID, data, batch);
+			PrepareCanvasLayerRequests(layer, viewportRID, data);
 		}
-		FlushCanvasBatch(data, batch);
 
 		RenderViewport(data);
 
@@ -632,31 +664,7 @@ void RenderServer::Render()
 	}
 }
 
-void RenderServer::FlushCanvasBatch(ViewportData* viewportData, CanvasBatch& batch)
-{
-	if (batch.m_vertices.empty())
-	{
-		return;
-	}
-
-	auto& buffers = viewportData->m_render2D.m_batchBuffers;
-	unsigned int const byteSize = static_cast<unsigned int>(batch.m_vertices.size() * sizeof(Vertex));
-	if (batch.m_bufferIndex == buffers.size())
-	{
-		buffers.push_back(m_renderBackend->CreateVertexBuffer(byteSize, sizeof(Vertex)));
-	}
-	VertexBuffer* buffer = buffers[batch.m_bufferIndex++];
-	if (buffer->GetSize() != byteSize)
-	{
-		buffer->Resize(byteSize);
-	}
-	m_renderBackend->CopyCPUToGPU(batch.m_vertices.data(), byteSize, buffer);
-	batch.m_request.m_vertexBuffer = buffer;
-	viewportData->m_renderRequests[static_cast<size_t>(RenderRequestPass::UI)].push_back(batch.m_request);
-	batch.m_vertices.clear();
-}
-
-void RenderServer::PrepareCanvasLayerRequests(RID layer, RID viewport, ViewportData* viewportData, CanvasBatch& batch)
+void RenderServer::PrepareCanvasLayerRequests(RID layer, RID viewport, ViewportData* viewportData)
 {
 	CanvasLayerData* layerData = m_storage.m_canvasLayerOwner.GetOrNull(layer);
 	if (layerData == nullptr || layerData->m_viewport != viewport)
@@ -666,7 +674,7 @@ void RenderServer::PrepareCanvasLayerRequests(RID layer, RID viewport, ViewportD
 
 	for (RID itemRID : layerData->m_children)
 	{
-		PrepareCanvasItemRequests(itemRID, viewport, viewportData, batch, Vector2::Zero);
+		PrepareCanvasItemRequests(itemRID, viewport, viewportData, Vector2::Zero);
 	}
 }
 
@@ -674,7 +682,6 @@ void RenderServer::PrepareCanvasItemRequests(
 	RID            itemRID,
 	RID            viewport,
 	ViewportData*  viewportData,
-	CanvasBatch&   batch,
 	Vector2 const& parentPosition,
 	AABB2 const*   parentClip,
 	TextureFilter  parentFilter,
@@ -715,41 +722,96 @@ void RenderServer::PrepareCanvasItemRequests(
 		return;
 	}
 
+	bool const hasClip = parentClip != nullptr;
+	if (!item->m_geometryStateValid || item->m_cachedPosition != position || item->m_cachedHasClip != hasClip
+		|| (hasClip && !(item->m_cachedClip == *parentClip)))
+	{
+		for (CanvasItemData::Command* command : item->m_commands)
+		{
+			command->isDirty = true;
+		}
+		item->m_cachedPosition = position;
+		item->m_cachedHasClip = hasClip;
+		if (hasClip)
+		{
+			item->m_cachedClip = *parentClip;
+		}
+		item->m_geometryStateValid = true;
+	}
+
+	auto submit = [&](CanvasItemData::Command* command, RID texture, SamplerMode sampler)
+	{
+		if (!command->hasGeometry)
+		{
+			return;
+		}
+		RenderRequest request;
+		request.m_pass = RenderRequestPass::UI;
+		request.m_vertexBuffer = command->vertexBuffer;
+		request.m_indexBuffer = command->uploadedIndices.empty() ? nullptr : command->indexBuffer;
+		request.m_material = baseMaterial;
+		request.m_canvas = CanvasDrawData{texture, sampler};
+		viewportData->m_renderRequests[static_cast<size_t>(RenderRequestPass::UI)].push_back(request);
+	};
+	auto getSampler = [&](RID texture)
+	{
+		if (!texture.IsValid())
+		{
+			return SamplerMode::POINT_CLAMP;
+		}
+		SamplerMode const sampler = material->m_samplerMode;
+		bool const nearest = filter == TextureFilter::Inherit
+			? sampler == SamplerMode::POINT_CLAMP || sampler == SamplerMode::POINT_WRAP
+			: filter == TextureFilter::Nearest;
+		bool const wrap = repeat == TextureRepeat::Inherit
+			? sampler == SamplerMode::POINT_WRAP || sampler == SamplerMode::BILINEAR_WRAP
+			: repeat == TextureRepeat::Enabled;
+		return nearest ? (wrap ? SamplerMode::POINT_WRAP : SamplerMode::POINT_CLAMP)
+			: (wrap ? SamplerMode::BILINEAR_WRAP : SamplerMode::BILINEAR_CLAMP);
+	};
+
 	if (!item->m_commands.empty())
 	{
 		for (CanvasItemData::Command* command : item->m_commands)
 		{
 			if (command->type == CanvasItemData::Command::TYPE_TRIANGLES)
 			{
-				FlushCanvasBatch(viewportData, batch);
-				auto const* triangles = static_cast<CanvasItemData::CommandTriangles const*>(command);
-				auto        vertices  = PrepareCanvasTriangles(triangles->vertices, position, parentClip);
-				if (vertices.empty())
+				auto* triangles = static_cast<CanvasItemData::CommandTriangles*>(command);
+				RID const texture = triangles->texture.IsValid() ? triangles->texture->GetTextureRID() : RID::Invalid;
+				if (triangles->texture.IsValid() && GetTextureData(texture) == nullptr)
 				{
 					continue;
 				}
-
-				unsigned int const byteSize = static_cast<unsigned int>(vertices.size() * sizeof(Vertex));
-				if (command->vertexBuffer == nullptr)
+				if (command->isDirty)
 				{
-					command->vertexBuffer = m_renderBackend->CreateVertexBuffer(byteSize, sizeof(Vertex));
+					std::vector<Vertex> vertices;
+					std::vector<unsigned int> indices = triangles->indices;
+					if (!indices.empty() && parentClip != nullptr)
+					{
+						std::vector<Vertex> expanded;
+						expanded.reserve(indices.size());
+						for (unsigned int index : indices)
+						{
+							expanded.push_back(triangles->vertices[index]);
+						}
+						vertices = PrepareCanvasTriangles(expanded, position, parentClip);
+						indices.resize(vertices.size());
+						for (size_t index = 0; index < indices.size(); ++index)
+						{
+							indices[index] = static_cast<unsigned int>(index);
+						}
+					}
+					else
+					{
+						vertices = PrepareCanvasTriangles(triangles->vertices, position, parentClip);
+					}
+					UploadCanvasGeometry(*m_renderBackend, *command, vertices, indices);
 				}
-				else if (command->vertexBuffer->GetSize() != byteSize)
-				{
-					command->vertexBuffer->Resize(byteSize);
-				}
-
-				m_renderBackend->CopyCPUToGPU(vertices.data(), byteSize, command->vertexBuffer);
-				RenderRequest request;
-				request.m_pass         = RenderRequestPass::UI;
-				request.m_vertexBuffer = command->vertexBuffer;
-				request.m_material     = baseMaterial;
-				request.m_canvas       = CanvasDrawData{};
-				viewportData->m_renderRequests[static_cast<size_t>(RenderRequestPass::UI)].push_back(request);
+				submit(command, texture, getSampler(texture));
 				continue;
 			}
 
-			CanvasItemData::CommandRect const* rectCommand = static_cast<CanvasItemData::CommandRect const*>(command);
+			auto* rectCommand = static_cast<CanvasItemData::CommandRect*>(command);
 
 			Rect2 const& rect    = rectCommand->rect;
 			Vector2      uvMin   = Vector2::Zero;
@@ -778,7 +840,23 @@ void RenderServer::PrepareCanvasItemRequests(
 				}
 
 				texture = rectCommand->texture;
+			}
 
+			IntVec2 const textureSize = texture.IsValid() ? GetTextureData(texture)->GetDimensions() : IntVec2::Zero;
+			if (rectCommand->cachedTextureSize != textureSize)
+			{
+				command->isDirty = true;
+				rectCommand->cachedTextureSize = textureSize;
+			}
+			if (!command->isDirty)
+			{
+				submit(command, texture, getSampler(texture));
+				continue;
+			}
+
+			if (rectCommand->texture.IsValid())
+			{
+				TextureData* textureData = GetTextureData(texture);
 				if (rectCommand->hasRegion)
 				{
 					IntVec2 const dimensions = textureData->GetDimensions();
@@ -826,6 +904,8 @@ void RenderServer::PrepareCanvasItemRequests(
 				Vector2 const clippedMax(std::min(maximum.x, clip.m_maxs.x), std::min(maximum.y, clip.m_maxs.y));
 				if (clippedMax.x <= clippedMin.x || clippedMax.y <= clippedMin.y)
 				{
+					command->hasGeometry = false;
+					command->isDirty = false;
 					continue;
 				}
 
@@ -853,40 +933,8 @@ void RenderServer::PrepareCanvasItemRequests(
 				Vertex(c, rectCommand->color, uvMax), Vertex(d, rectCommand->color, Vector2(uvMin.x, uvMax.y)),
 			};
 
-			SamplerMode sampler = material->m_samplerMode;
-			if (texture.IsValid())
-			{
-				bool nearest = filter == TextureFilter::Inherit
-								   ? sampler == SamplerMode::POINT_CLAMP || sampler == SamplerMode::POINT_WRAP
-								   : filter == TextureFilter::Nearest;
-				bool wrap    = repeat == TextureRepeat::Inherit
-								   ? sampler == SamplerMode::POINT_WRAP || sampler == SamplerMode::BILINEAR_WRAP
-								   : repeat == TextureRepeat::Enabled;
-				sampler      = nearest ? (wrap ? SamplerMode::POINT_WRAP : SamplerMode::POINT_CLAMP)
-									   : (wrap ? SamplerMode::BILINEAR_WRAP : SamplerMode::BILINEAR_CLAMP);
-			}
-			else
-			{
-				sampler = SamplerMode::POINT_CLAMP;
-			}
-
-			// 1) Canvas rectangles share the UI pass, identity transform and zero priority.
-			// 2) Only consecutive rectangles with the same material and texture state can join.
-			if (!batch.m_vertices.empty()
-				&& (batch.m_request.m_material != baseMaterial
-					|| batch.m_request.m_canvas->m_diffuseTexture != texture
-					|| batch.m_request.m_canvas->m_samplerMode != sampler))
-			{
-				FlushCanvasBatch(viewportData, batch);
-			}
-			if (batch.m_vertices.empty())
-			{
-				batch.m_request = {};
-				batch.m_request.m_pass = RenderRequestPass::UI;
-				batch.m_request.m_material = baseMaterial;
-				batch.m_request.m_canvas = CanvasDrawData{ texture, sampler };
-			}
-			batch.m_vertices.insert(batch.m_vertices.end(), std::begin(vertices), std::end(vertices));
+			UploadCanvasGeometry(*m_renderBackend, *command, std::vector<Vertex>(std::begin(vertices), std::end(vertices)), {});
+			submit(command, texture, getSampler(texture));
 		}
 	}
 
@@ -907,7 +955,7 @@ void RenderServer::PrepareCanvasItemRequests(
 
 	for (RID childRID : item->m_children)
 	{
-		PrepareCanvasItemRequests(childRID, viewport, viewportData, batch, position, parentClip, filter, repeat);
+		PrepareCanvasItemRequests(childRID, viewport, viewportData, position, parentClip, filter, repeat);
 	}
 }
 
@@ -1161,15 +1209,30 @@ void RenderServer::CanvasItemAddRect(RID rid, AABB2 const& rect, Color const& co
 
 void RenderServer::CanvasItemAddTriangles(RID rid, std::vector<Vertex> const& vertices)
 {
+	CanvasItemAddTriangles(rid, vertices, {}, {});
+}
+
+void RenderServer::CanvasItemAddTriangles(RID rid, std::vector<Vertex> const& vertices,
+	std::vector<unsigned int> const& indices, Ref<TextureResource> const& texture)
+{
 	CanvasItemData* item = m_storage.m_canvasItemOwner.GetOrNull(rid);
-	if (item == nullptr || vertices.empty() || vertices.size() % 3 != 0)
+	if (item == nullptr || vertices.empty() || (indices.empty() ? vertices.size() % 3 != 0 : indices.size() % 3 != 0))
 	{
 		return;
 	}
 
+	for (unsigned int index : indices)
+	{
+		if (index >= vertices.size())
+		{
+			return;
+		}
+	}
+
 	for (Vertex const& vertex : vertices)
 	{
-		if (!std::isfinite(vertex.m_position.x) || !std::isfinite(vertex.m_position.y))
+		if (!std::isfinite(vertex.m_position.x) || !std::isfinite(vertex.m_position.y)
+			|| !std::isfinite(vertex.m_position.z) || !std::isfinite(vertex.m_uv.x) || !std::isfinite(vertex.m_uv.y))
 		{
 			return;
 		}
@@ -1177,6 +1240,8 @@ void RenderServer::CanvasItemAddTriangles(RID rid, std::vector<Vertex> const& ve
 
 	auto* command     = new CanvasItemData::CommandTriangles();
 	command->vertices = vertices;
+	command->indices = indices;
+	command->texture = texture;
 	item->m_commands.push_back(command);
 }
 
@@ -1530,7 +1595,26 @@ MaterialData* RenderServer::GetMaterialData(RID material)
 
 RID RenderServer::MaterialCreateTransient(MaterialData const& data)
 {
-	RID rid = m_storage.m_materialOwner.CreateRID(data);
+	MaterialData material = data;
+	RID const defaults[] = {m_storage.m_defaultWhiteTexture, m_storage.m_defaultNormalTexture, m_storage.m_defaultSGETexture};
+	for (unsigned int slot = 0; slot < SurfaceTextureSlot::Count; ++slot)
+	{
+		auto found = std::find_if(material.m_textures.begin(), material.m_textures.end(),
+			[&](MaterialTextureBinding const& binding) { return binding.m_slot == slot; });
+		if (found == material.m_textures.end())
+		{
+			material.m_textures.push_back({slot, defaults[slot], SamplerMode::POINT_CLAMP});
+		}
+	}
+	for (auto& binding : material.m_textures)
+	{
+		if (!binding.m_texture.IsValid())
+		{
+			binding.m_texture = binding.m_slot < SurfaceTextureSlot::Count ? defaults[binding.m_slot] : defaults[0];
+			binding.m_samplerMode = SamplerMode::POINT_CLAMP;
+		}
+	}
+	RID rid = m_storage.m_materialOwner.CreateRID(material);
 	m_storage.m_transientMaterials.push_back(rid);
 	return rid;
 }
@@ -1556,6 +1640,13 @@ RID RenderServer::PrepareMaterial(MaterialResource& resource)
 	material               = {};
 	material.m_shader      = shader;
 	resource.m_renderDirty = false;
+	RID const defaults[] = {m_storage.m_defaultWhiteTexture, m_storage.m_defaultNormalTexture, m_storage.m_defaultSGETexture};
+	unsigned int const surfaceCount = dynamic_cast<StandardMaterial2D*>(&resource) != nullptr ? 1 : SurfaceTextureSlot::Count;
+	for (unsigned int slot = 0; slot < surfaceCount; ++slot)
+	{
+		material.m_textures.push_back({slot, defaults[slot], SamplerMode::POINT_CLAMP});
+	}
+
 	if (resource.m_shaderResource.IsValid())
 	{
 		for (auto const& uniform : resource.m_shaderResource->GetUniforms())
@@ -1603,10 +1694,19 @@ RID RenderServer::PrepareMaterial(MaterialResource& resource)
 			case MShaderUniform::Binding::Texture:
 			{
 				auto* texture = dynamic_cast<TextureResource*>(value.As<Object*>());
-				material.m_textures.push_back(
-					{ uniform.m_textureSlot,
-					  texture != nullptr ? texture->GetTextureRID() : RID::Invalid,
-					  resource.m_samplerMode });
+				unsigned int const slot = uniform.m_textureSlot;
+				MaterialTextureBinding binding{
+					slot, texture != nullptr ? texture->GetTextureRID()
+						: (slot < SurfaceTextureSlot::Count ? defaults[slot] : defaults[SurfaceTextureSlot::Diffuse]),
+					texture != nullptr ? resource.m_samplerMode : SamplerMode::POINT_CLAMP};
+				if (slot < surfaceCount)
+				{
+					material.m_textures[slot] = binding;
+				}
+				else
+				{
+					material.m_textures.push_back(binding);
+				}
 				break;
 			}
 			}
@@ -2051,11 +2151,7 @@ void RenderServer::DestroyViewportResources(ViewportData* viewport)
 		return;
 	}
 
-	for (VertexBuffer* buffer : viewport->m_render2D.m_batchBuffers)
-	{
-		delete buffer;
-	}
-	viewport->m_render2D.m_batchBuffers.clear();
+
 
 	// Keep destruction centralized so every raw pointer is cleared immediately.
 	RID* textures[] = {
@@ -2116,11 +2212,23 @@ void RenderServer::RenderViewport(ViewportData* viewport)
 	frame3D.m_copyShader    = m_storage.m_copyShader;
 	frame3D.m_shadowCastShader = m_storage.m_shadowCastShader;
 	frame3D.m_mainLightShadowMap = viewport->m_render3D.m_mainLightShadowMap;
+	ShadowConstants shadows;
 	if (viewport->m_render3D.m_directionalLight.m_instance != nullptr)
 	{
 		frame3D.m_hasMainLight = true;
-		frame3D.m_mainLightTransform = viewport->m_render3D.m_directionalLight.m_instance->m_transform;
+		CameraData lightCamera;
+		lightCamera.m_mode = CameraMode::Orthographic;
+		lightCamera.m_cameraToWorld = viewport->m_render3D.m_directionalLight.m_instance->m_transform;
+		lightCamera.m_nearZ = 0.1f;
+		lightCamera.m_farZ = 100.f;
+		lightCamera.m_size = 20.f;
+		frame3D.m_mainLightProjection = Projection(lightCamera, 1.f);
+		shadows.m_worldToLightClip = frame3D.m_mainLightProjection.GetRenderToClipTransform();
+		shadows.m_worldToLightClip.Append(frame3D.m_mainLightProjection.GetCameraToRenderTransform());
+		shadows.m_worldToLightClip.Append(frame3D.m_mainLightProjection.GetWorldToCameraTransform());
+		shadows.m_enabled = frame3D.m_mainLightShadowMap.IsValid() && frame3D.m_shadowCastShader.IsValid();
 	}
+	m_renderBackend->UpdateAndBindConstantBuffer(BuiltinConstantBufferType::Shadow, shadows);
 	frame3D.m_defaultWhite  = m_storage.m_defaultWhiteTexture;
 	frame3D.m_defaultNormal = m_storage.m_defaultNormalTexture;
 	frame3D.m_sceneColor    = viewport->m_render3D.m_sceneColorTexture;
@@ -2406,11 +2514,7 @@ bool RenderServer::ExecuteRenderRequest(RenderRequest const* request, RenderGrap
 				return false;
 			}
 		}
-		if (!m_renderBackend->BindMaterial(
-				material,
-				m_storage.m_defaultWhiteTexture,
-				m_storage.m_defaultNormalTexture,
-				m_storage.m_defaultSGETexture))
+		if (!m_renderBackend->BindMaterial(material))
 		{
 			return false;
 		}
@@ -2531,6 +2635,15 @@ bool RenderServer::ExecuteRenderGraph(RenderGraph const* graph)
 		{
 			valid = false;
 		}
+		for (auto const& input : pass.m_inputs)
+		{
+			TextureData* texture = GetTextureData(input.m_texture);
+			if (input.m_slot < PostProcessTextureSlot::MaxSamplerSlots || input.m_slot >= RenderPassTextureSlot::Count
+				|| texture == nullptr || texture->m_shaderResourceView == nullptr || pass.UsesAttachment(input.m_texture))
+			{
+				valid = false;
+			}
+		}
 		IntVec2 resolution = pass.m_customViewport ? pass.m_resolution : targetSize;
 		IntVec2 topLeft    = pass.m_customViewport ? pass.m_topLeft : IntVec2::Zero;
 		if (!valid || !hasTarget || targetSize.x <= 0 || targetSize.y <= 0)
@@ -2568,26 +2681,26 @@ bool RenderServer::ExecuteRenderGraph(RenderGraph const* graph)
 			m_renderBackend->ClearDepthStencil(depth);
 		}
 		m_renderBackend->SetViewport(resolution, topLeft);
-		if (pass.m_projection)
+		m_renderBackend->BindCamera(pass.m_projection);
+		PostProcessConstants viewConstants;
+		viewConstants.m_screenDimensions = Vector2(static_cast<float>(resolution.x), static_cast<float>(resolution.y));
+		viewConstants.m_cameraNear = pass.m_projection.GetNearZ();
+		viewConstants.m_cameraFar = pass.m_projection.GetFarZ();
+		m_renderBackend->UpdateAndBindConstantBuffer(BuiltinConstantBufferType::PostProcess, viewConstants);
+		for (auto const& input : pass.m_inputs)
 		{
-			m_renderBackend->BindCamera(*pass.m_projection);
+			m_renderBackend->BindTexture(GetTextureData(input.m_texture), input.m_slot);
 		}
 
 		// 3) Execute independent draws, keeping failures local.
 		for (auto const& draw : pass.m_draws)
 		{
-			resetBindings();
 			switch (draw.m_type)
 			{
 			case RenderGraph::DrawCommandType::Requests:
 			{
 				for (auto const& request : draw.m_requests)
 				{
-					if (request.m_vertexBuffer != nullptr && !pass.m_projection)
-					{
-						fail("object draw has no projection");
-						continue;
-					}
 					if (!ExecuteRenderRequest(&request, &pass, draw.m_shader))
 					{
 						fail("invalid render request");
@@ -2597,6 +2710,8 @@ bool RenderServer::ExecuteRenderGraph(RenderGraph const* graph)
 			}
 			case RenderGraph::DrawCommandType::Fullscreen:
 			{
+				m_renderBackend->UnbindMaterialTextures();
+				m_renderBackend->BindConstantBuffer(nullptr, 6);
 				ShaderData* shader      = GetShaderData(draw.m_shader);
 				bool        inputsValid = shader != nullptr;
 				std::array<bool, PostProcessTextureSlot::MaxSamplerSlots> usedSlots = {};

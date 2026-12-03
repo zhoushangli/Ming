@@ -1,25 +1,51 @@
 # Ming Shader 生命周期
 
-## Canvas 矩形合批 / Canvas rectangle batching
+## 字体图集 / Font atlas
 
-`CommandRect` 在读取并完成位置、UV 和 CPU 裁剪计算后，按现有顺序积累顶点。相邻矩形的最终 Material RID、Diffuse 纹理 RID 和 sampler 相同即可合并；矩形固定使用 UI Pass、单位模型矩阵和零优先级。允许跨 CanvasItem 和 CanvasLayer，不跨 Viewport。三角形命令结束当前矩形批次，继续单独绘制；原有命令不被改写。
+TextServer 按字体和字号缓存 RGBA8 图集，普通页为 1024 x 1024，字形四周保留 1 像素透明白色间隔。按行分配，满页后新增页，超大字形使用足够大的页；旧字形位置和纹理 RID 保持不变。首次出现新字形时复用 TextureRefresh 整张重建上传，重复字形不上传，因此首次集中加载新字符的开销仍然较高。
+
+`GlyphTexture::m_sourceRect` 是图集中的像素区域。Label、Button、LineEdit、OutputPanel 和 DebugObject 使用该区域。UI 文字控件按连续图集纹理生成索引几何；RenderServer 不再自动合批。DebugObject 保留原有文字提交路径。
+
+TextServer caches RGBA8 atlas pages per font and size. Regular pages are 1024 x 1024 with one transparent-white padding pixel around each glyph. New glyphs refresh the whole page through the existing TextureRefresh path; cached glyphs do not upload. Page dimensions, texture RIDs and existing glyph regions stay stable. Full pages allocate another page; oversized glyphs receive a sufficiently large page.
+
+现有 Canvas-only 验证覆盖：不同字形共享图集时的实际 Draw 次数、刷新后的 GPU alpha、旧字形 CPU 像素保留、缓存命中、空格、不同字号、换页、超大字形及字体纹理释放；同时运行现有 DebugGizmos 屏幕和世界文字验证。
+
+The existing Canvas-only command below checks actual Draw counts for distinct glyphs sharing a page, GPU alpha after refresh, earlier CPU pixel preservation, cache hits, spaces, separate sizes, page rollover, oversized glyphs and font texture lifetime. It also runs the existing DebugGizmos checks for screen/world text and target cleanup.
+
+桌面检查：临时 ShaderParameterPreview 编辑器中，100% 和 125% 缩放的文字、按钮、标签显示正常；125% 下完成 Create Node 搜索输入、清除和列表滚动裁剪。已恢复原先的 125% 设置。OutputPanel 本次只查看空内容状态，非空日志的桌面显示未验证。Godot 参考为本地 modules/text_server_fb/text_server_fb.cpp 的按字体和字号管理纹理页；Ming 保留现有光栅化和 Canvas 绘制约定。
+
+Desktop review: editor text, buttons and labels inspected at 100% and 125%; Create Node input, clearing and list scrolling/clipping exercised at 125%. Original 125% setting restored. OutputPanel was inspected only with empty content; populated-log desktop rendering remains unverified. Godot reference: local modules/text_server_fb/text_server_fb.cpp per-font/size texture pages; Ming retains its existing rasterization and Canvas drawing conventions.
+
+## Canvas 几何缓存与文字提交 / Canvas geometry caching and text submission
+
+RenderServer 不再自动合并矩形，也不再持有 Viewport 批次 buffer 池。Label、Button、LineEdit 和 OutputPanel 按字形顺序累计位置、颜色和归一化 UV，每个可见字形 4 个顶点、6 个索引；切换图集纹理或结束文字段时提交一条 CommandTriangles。不同控件不合并，不改变背景、图标、选区和光标的覆盖顺序。
+
+RenderServer no longer batches rectangles or owns a per-viewport batch-buffer pool. Label, Button, LineEdit and OutputPanel submit indexed geometry per consecutive atlas-texture run: four vertices and six indices per visible glyph. Draw order remains unchanged, including backgrounds, icons, selection and caret commands.
+
+每条 command 拥有自己的 GPU buffers。新增 command 初始为 dirty，有效位置、裁剪范围或矩形纹理尺寸变化时更新几何；静态后续帧复用已上传内容。索引未变化时不重复上传 IB；完全裁空结果也可复用。索引文字 command 保留 TextureResource 引用，普通纹理矩形继续只保存 RID。字体图集原位更新像素不使已有文字几何失效。
+
+Each command owns its GPU buffers and starts dirty. Effective position, clip changes and rectangle texture-dimension changes invalidate geometry; unchanged frames reuse GPU contents. Unchanged indices are not uploaded again. Indexed text commands retain their TextureResource; ordinary texture rectangles retain only RIDs. In-place atlas pixel refresh preserves existing text geometry.
+
+QueueRedraw 只登记待重绘请求；Engine 在渲染前完成布局并通过 SceneTree 统一清空和重建请求节点的命令。同一节点的重复请求合并，绘制回调内的新请求留到下一次 flush；销毁和退出树的请求安全跳过，重新入树会请求重画。
+
+QueueRedraw records pending work. Before rendering, Engine finishes layout and SceneTree rebuilds each requested CanvasItem once using its latest state. Requests raised while drawing survive until the next flush; detached or destroyed nodes are skipped, and reentry requests fresh drawing.
 
 `RenderRequest::m_canvas` 携带独立的 Diffuse 图片与 sampler，替代通用 `m_textureOverrides`。`BindMaterial()` 只绑定材质；Canvas 绘制随后绑定 t0/s0。未提供 Canvas 数据的普通 3D 请求保持材质纹理绑定；Canvas 空图片使用白纹理。材质为空仍使用默认 StandardMaterial2D / StandardMaterial3D。
 
-Each batch uploads once to a per-viewport reusable vertex buffer and produces one request and one Draw. Buffer size matches the effective vertex count; viewport destruction releases the pool. Commands remain retained descriptions, and triangles remain separate draws. Canvas Diffuse inputs are independent of material parameters; ordinary 3D draws retain their material textures. Texture RID ownership, refresh and SubViewport resolution follow the existing rules below.
+Canvas Diffuse inputs remain independent of material parameters; ordinary 3D draws retain their material textures. Texture RID ownership, refresh and SubViewport resolution follow the existing rules below.
 
 ```powershell
-.\Tests\RunShaderLifecycleVerification.ps1 -SkipBuild -CanvasOnly -PreviewExecutable CanvasBatchVerification.exe
+.\Tests\RunShaderLifecycleVerification.ps1 -SkipBuild -CanvasOnly -PreviewExecutable CanvasGeometryVerification.exe
 # Add -Preview to keep the existing shader/Canvas gallery visible after verification.
 ```
 
-验证覆盖实际 Backend Draw 计数（1000 个连续矩形为 1 次 Draw）、跨 Item/Layer、纹理/材质/sampler 拆批、独立 UV 与颜色、区域和翻转、裁剪、透明覆盖、三角形隔断、缓冲区缩减/清空/释放、无效绑定、纹理生命周期、SubViewport 和普通 3D 材质纹理。`RenderBackend::GetDrawCallCount()` 返回 Backend 生命周期内累计的实际 Draw 调用数；局部验证比较前后差值，不包含其他 Viewport。
+局部验证检查实际 Draw 次数、索引字形 GPU alpha、静态零几何上传、移动时复用 IB、父级移动与裁剪、无效索引、图集刷新/分页/生命周期、普通矩形、SubViewport 和 3D 材质回归，以及重绘合并、绘制内再次请求、退出/重新入树和销毁。GetDrawCallCount 与 GetGeometryUploadCount 均为 Backend 生命周期累计值，局部检查使用前后差值；几何上传计数不包含常量缓冲区。
 
-The Canvas-only entry runs GPU readback and actual Draw-count checks, reuses existing texture-lifetime coverage, and checks the existing 3D material gallery. It does not run the unrelated parser or full renderer suite.
+The focused checks cover actual Draw counts, indexed glyph GPU alpha, zero static geometry uploads, index reuse on movement, parent movement and clipping, invalid indices, atlas refresh/pages/lifetime, ordinary rectangles, SubViewport and 3D materials. Redraw checks cover coalescing, requests raised while drawing, exit/reentry and destruction. Geometry-upload counts exclude constant buffers.
 
-本次桌面复核使用临时 ShaderParameterPreview 项目：编辑器文字/图标、Scene 菜单开关和覆盖、节点选择、材质球 SubViewport 预览、Create Node 列表滚动裁剪均正常；未进行额外 DPI 矩阵或完整交互回归。Godot 职责参考为本地提交 `75ef98777c` 的 `renderer_canvas_render.h::CommandRect`（命令持有 texture，Item 另持有 material）；不复制 Godot 的批次实现。
+本轮 Debug / Release 构建、Canvas GPU 像素与绘制/上传计数验证通过；嵌套 Inspector 验证通过 216 项检查。已查看本轮导出的 100% / 125% 画面，桌面 ShaderTest 菜单开关、Create Node 输入/全选/短文本替换/光标/清除/滚动裁剪、取消和材质预览通过。非空 Output 日志的桌面检查未覆盖。隐藏窗口验证先消费原生失焦事件，再注入模拟焦点，避免菜单被下一帧失焦事件关闭。
 
-Desktop review in the temporary ShaderParameterPreview project passed text/icons, Scene menu overlap and dismissal, node selection, material SubViewport preview, and Create Node list scrolling/clipping. Additional DPI combinations and full interaction regression were not run. The ownership reference is local Godot commit `75ef98777c`, `renderer_canvas_render.h::CommandRect`, which stores its texture independently of the Item material; Ming retains its own batching implementation.
+Debug/Release builds and Canvas GPU pixel, Draw-count and upload-count checks passed; nested Inspector passed 216 checks. Current 100%/125% exported images were inspected. Desktop ShaderTest checks passed menu opening/dismissal, Create Node typing/select-all/shorter replacement/caret/clearing/scroll clipping/cancellation and material preview. Populated Output logs were not checked on desktop. The hidden-window fixture drains native focus-loss events before injecting synthetic focus so that the next frame does not close its menu.
 
 ## 固定表面采样器 / Fixed surface samplers
 
@@ -44,9 +70,9 @@ Each StandardMaterial3D generates equivalent surface source on first preparation
 
 ## Canvas 纹理生命周期 / Canvas texture ownership
 
-CanvasItem 绘制接口继续接受 TextureResource 引用，由节点或资源保留纹理。RenderServer 的纹理矩形接口与 CommandRect 只保存纹理 RID，命令不会保活临时纹理。绘制时从 RID 查询最新 GPU 尺寸；原位刷新继续生效，已释放或过期 RID 安全跳过。Viewport 矩形仍保存 viewport RID，并在绘制时解析输出纹理。
+普通纹理矩形接口与 CommandRect 只保存纹理 RID，由节点或资源保留纹理，矩形命令不会保活临时纹理。新增索引几何接口由 CommandTriangles 保留 TextureResource 引用，清空命令后释放。绘制时从 RID 查询最新 GPU 数据；原位刷新继续生效，已释放或过期 RID 安全跳过。Viewport 矩形仍保存 viewport RID，并在绘制时解析输出纹理。
 
-CanvasItem drawing methods still accept TextureResource references; nodes or resources must retain them while retained commands need them. RenderServer texture rectangle methods and CommandRect store only texture RIDs and do not keep temporary textures alive. Rendering resolves current GPU dimensions by RID; in-place refreshes remain visible and stale RIDs are skipped. Viewport rectangles retain a viewport RID and resolve its output texture during rendering.
+Texture rectangle commands store only RIDs; nodes or resources must retain those textures. Indexed geometry commands retain their TextureResource until commands are cleared. Rendering resolves current GPU data by RID; in-place refreshes remain visible and stale RIDs are skipped. Viewport rectangles retain a viewport RID and resolve its output texture during rendering.
 
 资源加载使用 `.mshader`，首个声明必须为 `shader_type spatial;`。两个普通 HLSL 回调均可省略，引擎会补空函数。引擎自动提供 Context、常量和 GPU 入口，不需要用户调用默认初始化函数。
 
@@ -305,7 +331,7 @@ Run only RenderGraph and main-light shadow depth checks after a Debug build:
 powershell -ExecutionPolicy Bypass -File Tests/RunShaderLifecycleVerification.ps1 -SkipBuild -RenderGraphOnly -PreviewExecutable MainLightShadowVerification.exe
 ```
 
-The shadow checks cover GPU depth writes, model transforms, shader overrides, per-pass viewport sizes, ordinary draw restoration, viewport frame preparation, fixed-size shadow map lifetime, and invalid override handling. The temporary light camera position and orientation remain provisional; this does not validate final scene shadow coverage or lighting.
+The shadow checks cover the shared +X-forward/+Z-up convention for perspective and centered orthographic 3D views, depth endpoints and inverse reconstruction, GPU depth writes, model transforms, shader overrides, per-pass viewport sizes, ordinary draw restoration, viewport frame preparation, fixed-size shadow map lifetime, and invalid override handling. The temporary light camera still uses CameraData; its position and coverage remain provisional, so this does not validate final scene shadow coverage or lighting. RenderGraph reset restores an identity Projection; fullscreen passes also hold an identity value, and geometry without an explicitly configured view uses that default instead of reporting a missing projection.
 
 ## DebugGizmos instance rendering
 
@@ -335,3 +361,38 @@ Verification on 2026-12-02:
 - `DEBUG_GIZMOS: PASS`: real GPU readback covers scenario isolation and shared-world visibility, wireframe, depth modes, color interpolation, zero/positive/negative lifetimes, hidden expiry, screen/world text, message order/repacking, invalid targets, collider call sites, and target destruction. The existing shader, render graph, pipeline and Canvas checks also passed; their deliberate invalid-input diagnostics are expected.
 - Desktop editor check at 100% and 125%: selection messages, camera/light gizmos and the corner axis indicator were visible; a transform handle drag changed the Inspector value, Undo restored it, and Play/Stop returned normally with game exit code 0. The original 125% setting was restored.
 - The dedicated preview launched successfully. Its separate screenshot review was interrupted by the Computer Use helper; no visual acceptance is claimed for that preview. Collider geometry was checked by GPU readback rather than a desktop collision-debug toggle, which the current legacy colliders do not expose.
+
+
+## 主光硬阴影 / Main light hard shadows
+
+每个 3D viewport 保留一张 1024x1024 的 D24 阴影图。主光节点变换定位正交阴影相机，尺寸 20、near 0.1、far 100；生成深度和接收阴影共用同一份 Projection。当前仅 Opaque 请求投射阴影，不支持材质顶点变形或 alpha 裁剪投射。覆盖范围外返回完全可见。
+
+Each 3D viewport owns a 1024x1024 D24 shadow map. The main light transform positions an orthographic shadow camera (size 20, near 0.1, far 100); generation and receiving share the same Projection. Only opaque requests cast shadows; material vertex deformation and alpha-cutout casting are not supported. Points outside coverage remain lit.
+
+`ShadowConstants` 位于 b7，包含世界到光裁剪空间矩阵、归一化深度 bias（默认 0.0001）和有效标记。`ComputeMainLightVisibility(worldPosition)` 返回 0 或 1，只衰减主光直接漫反射和镜面反射，保留环境光与其他灯光。深度纹理以 `Texture2D<float>` 从 SRV 读取，使用最近点采样，不复制到颜色纹理。
+
+`ShadowConstants` at b7 contains the world-to-light-clip matrix, normalized depth bias (default 0.0001), and validity flag. `ComputeMainLightVisibility(worldPosition)` returns zero or one and attenuates only the main light's direct diffuse/specular contribution. Ambient and other lights remain unchanged. The depth SRV is sampled as `Texture2D<float>` with point filtering, without a color-texture copy.
+
+材质继续使用 t0-t15；主光阴影图使用 Pass 专用 t16，采样器复用固定 s12。`PrepareMaterial()` 和临时材质创建补齐默认纹理；`BindMaterial(material)` 只清理和绑定材质槽。Pass 通过 `SetTextureInput()` 记录输入，执行时验证资源有效且不与输出附件冲突。Pass 切换解除全部已用输入槽；材质切换保留 t16。Grid 与 main axis 使用 Transparent 队列及只读深度，不进入阴影投射列表。每个 Pass 更新屏幕尺寸及 near/far，供轴线等 Shader 使用。
+
+Materials retain t0-t15; the pass owns shadow texture t16 and reuses fixed sampler s12. Material preparation and transient creation resolve default textures. `BindMaterial(material)` updates only material slots. Pass texture inputs are recorded with `SetTextureInput()` and checked against output attachments. Pass changes clear all used input slots, while material changes preserve t16. Editor grid/main axes use the transparent queue with read-only depth and do not cast shadows. Each pass updates screen dimensions and near/far for shaders such as the axis shader.
+
+构建后使用已有局部入口验证；日志中故意无效输入产生的诊断属于预期结果：
+
+After building, use the existing focused entry point. Diagnostics from deliberately invalid inputs are expected:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File Tests/RunShaderLifecycleVerification.ps1 -SkipBuild -RenderGraphOnly -PreviewExecutable ShadowPreview.exe
+# Open captured GPU results: binary visibility on the left, ambient + hard shadows on the right.
+Push-Location Run
+.\ShadowPreview.exe ..\Temporary\ShaderLifecycleVerification\Project --shadow-preview
+Pop-Location
+```
+
+验证覆盖黑白遮挡、覆盖范围外、bias 自遮挡、物体移动与主光变换、无主光回退、材质及绘制顺序切换、透明接收面、多视口隔离、输入输出冲突，以及真实 grid/main axis 的队列与深度状态。全屏命令连续执行时，遗漏的材质纹理输入也必须清空。交互预览展示固定 GPU 读回结果，不提供场景编辑。
+
+Checks cover binary occlusion, coverage bounds, bias/self-shadowing, caster motion and light transforms, missing-light fallback, material/draw-order changes, transparent receivers, viewport isolation, input/output conflicts, and actual editor grid/axis queue/depth states. Consecutive fullscreen commands must clear omitted material inputs. The interactive preview displays captured GPU results; it does not edit the scene.
+
+2026-12-03：Debug 增量构建、D3D11 WARP Shader 验证及真实引擎 Shader/RenderGraph/材质/Canvas 回归通过。桌面检查确认编辑器 grid 与三条主轴可见，Grid 按钮可隐藏和恢复网格而保留主轴；不透明面板正确遮挡后方网格和主轴。双栏阴影预览布局及黑白/保留环境光的阴影画面已检查。右键相机漫游尚未桌面复核：当前工具不支持按住右键移动。
+
+2026-12-03: Debug incremental build, D3D11 WARP shader checks, and real-engine Shader/RenderGraph/material/Canvas regression passed. Desktop inspection confirmed the editor grid and three main axes are visible; the Grid button hides/restores the grid while retaining the axes. An opaque panel correctly occludes grid/axis segments behind it. The two-column preview layout and binary/ambient-preserving shadow images were visually checked. Right-button camera navigation remains unverified on desktop because the current tool cannot move while holding that button.

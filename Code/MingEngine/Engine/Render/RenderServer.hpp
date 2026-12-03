@@ -26,14 +26,6 @@ class RenderServer : public Object
 	friend class Render3D;
 	friend class RenderServerVerification;
 
-private:
-	struct CanvasBatch
-	{
-		RenderRequest       m_request;
-		std::vector<Vertex> m_vertices;
-		size_t              m_bufferIndex = 0;
-	};
-
 public:
 	explicit RenderServer(RendererServerConfig config);
 	~RenderServer();
@@ -73,6 +65,8 @@ public:
 
 	void CanvasItemAddRect(RID item, AABB2 const& rect, Color const& color);
 	void CanvasItemAddTriangles(RID item, std::vector<Vertex> const& vertices);
+	void CanvasItemAddTriangles(RID item, std::vector<Vertex> const& vertices,
+		std::vector<unsigned int> const& indices, Ref<TextureResource> const& texture = {});
 	void CanvasItemAddTextureRect(
 		RID item, RID texture, Rect2 const& rect, bool isTiling = false, Color const& color = Color::White);
 	void CanvasItemAddTextureRectRegion(
@@ -239,13 +233,11 @@ private:
 	// e.g. MeshCreate() and MeshRefresh() both go through PrepareMeshData()
 	bool PrepareMeshData(MeshData& data, MeshResource const& meshResource);
 
-	void FlushCanvasBatch(ViewportData* viewportData, CanvasBatch& batch);
-	void PrepareCanvasLayerRequests(RID layer, RID viewport, ViewportData* viewportData, CanvasBatch& batch);
+	void PrepareCanvasLayerRequests(RID layer, RID viewport, ViewportData* viewportData);
 	void PrepareCanvasItemRequests(
 		RID            item,
 		RID            viewport,
 		ViewportData*  viewportData,
-		CanvasBatch&   batch,
 		Vector2 const& parentPosition,
 		AABB2 const*   parentClip   = nullptr,
 		TextureFilter  parentFilter = TextureFilter::Inherit,

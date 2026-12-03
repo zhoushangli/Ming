@@ -81,6 +81,19 @@ void AddVertsForAABB2D(
 	verts.emplace_back(Vector3(mins.x, maxs.y, 0.f), color, Vector2(uvAtMins.x, uvAtMaxs.y));
 }
 
+void AddVertsForAABB2D(std::vector<Vertex>& verts, std::vector<unsigned int>& indices,
+	AABB2 const& alignedBox, Color color, Vector2 uvAtMins, Vector2 uvAtMaxs)
+{
+	unsigned int const offset = static_cast<unsigned int>(verts.size());
+	Vector2 const& mins = alignedBox.m_mins;
+	Vector2 const& maxs = alignedBox.m_maxs;
+	verts.emplace_back(Vector3(mins.x, mins.y, 0.f), color, uvAtMins);
+	verts.emplace_back(Vector3(maxs.x, mins.y, 0.f), color, Vector2(uvAtMaxs.x, uvAtMins.y));
+	verts.emplace_back(Vector3(maxs.x, maxs.y, 0.f), color, uvAtMaxs);
+	verts.emplace_back(Vector3(mins.x, maxs.y, 0.f), color, Vector2(uvAtMins.x, uvAtMaxs.y));
+	indices.insert(indices.end(), {offset, offset + 1, offset + 2, offset, offset + 2, offset + 3});
+}
+
 void AddVertsForDisc2D(std::vector<Vertex>& verts, Vector2 discCenter, float discRadius, Color color)
 {
 	int numSides = (int)RangeMapClamped(discRadius, 1.f, 10.f, 12.f, 48.f);

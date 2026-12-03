@@ -3,7 +3,7 @@
 void RenderGraph::Reset()
 {
 	m_passes.clear();
-	m_projection.reset();
+	m_projection = Projection();
 }
 
 void RenderGraph::SetProjection(Projection const& projection)
@@ -22,7 +22,7 @@ RenderGraph::RasterPass& RenderGraph::AddRasterPass(char const* name)
 RenderGraph::RasterPass& RenderGraph::AddFullscreenPass(char const* name)
 {
 	RasterPass& pass = AddRasterPass(name);
-	pass.m_projection.reset();
+	pass.m_projection = Projection();
 	return pass;
 }
 
@@ -60,6 +60,20 @@ void RenderGraph::RasterPass::SetViewport(IntVec2 resolution, IntVec2 topLeft)
 void RenderGraph::RasterPass::SetProjection(Projection projection)
 {
 	m_projection = projection;
+}
+
+void RenderGraph::RasterPass::SetTextureInput(unsigned int slot, RID texture)
+{
+	for (auto& input : m_inputs)
+	{
+		if (input.m_slot == slot)
+		{
+			input.m_texture = texture;
+			return;
+		}
+	}
+
+	m_inputs.push_back({slot, texture, SamplerMode::POINT_CLAMP});
 }
 
 void RenderGraph::RasterPass::DrawRequests(std::vector<RenderRequest> const& requests, RID shaderOverride)

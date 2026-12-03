@@ -8,6 +8,7 @@
 #include "MingEngine/Scene/3D/Node3D.hpp"
 #include "MingEngine/Scene/Core/RaycastSpace3D.hpp"
 #include "MingEngine/Scene/Core/Viewport.hpp"
+#include "MingEngine/Scene/Core/CanvasItem.hpp"
 #include "MingEngine/Scene/Core/Window.hpp"
 #include "MingEngine/Scene/GUI/Container.hpp"
 
@@ -157,7 +158,35 @@ void SceneTree::FlushTransformChangedNodes()
 		Node3D* node3D = ObjectDatabase::GetInstance<Node3D>(nodeID);
 		if (node3D != nullptr && node3D->GetSceneTree() == this)
 		{
-			node3D->OnTransformChanged();
+			node3D->Notification(Node3D::Notification_TransformChanged);
+		}
+	}
+}
+
+void SceneTree::QueueCanvasRedraw(ObjectID nodeID)
+{
+	if (std::find(m_pendingCanvasRedraw.begin(), m_pendingCanvasRedraw.end(), nodeID) == m_pendingCanvasRedraw.end())
+	{
+		m_pendingCanvasRedraw.push_back(nodeID);
+	}
+}
+
+void SceneTree::CancelCanvasRedraw(ObjectID nodeID)
+{
+	m_pendingCanvasRedraw.erase(std::remove(m_pendingCanvasRedraw.begin(), m_pendingCanvasRedraw.end(), nodeID),
+		m_pendingCanvasRedraw.end());
+}
+
+void SceneTree::FlushCanvasRedraw()
+{
+	std::vector<ObjectID> pending;
+	pending.swap(m_pendingCanvasRedraw);
+	for (ObjectID nodeID : pending)
+	{
+		CanvasItem* item = ObjectDatabase::GetInstance<CanvasItem>(nodeID);
+		if (item != nullptr && item->GetSceneTree() == this && !item->IsQueuedForDeletion())
+		{
+			item->FlushRedraw();
 		}
 	}
 }

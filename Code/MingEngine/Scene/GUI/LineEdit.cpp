@@ -1,4 +1,5 @@
 #include "MingEngine/Scene/GUI/LineEdit.hpp"
+#include "MingEngine/Core/Render/VertexUtils.hpp"
 
 #include "MingEngine/Scene/GUI/ThemeDatabase.hpp"
 
@@ -1021,6 +1022,16 @@ void LineEdit::DrawContent()
 	if (m_themeCache.font.IsValid() && m_themeCache.font->GetFontRID().IsValid() && g_engine != nullptr
 		&& g_engine->m_textServer != nullptr)
 	{
+		std::vector<Vertex> vertices;
+		std::vector<unsigned int> indices;
+		Ref<TextureResource> atlas;
+		auto flushText = [&]()
+		{
+			DrawTriangles(vertices, indices, atlas);
+			vertices.clear();
+			indices.clear();
+		};
+
 		float const lineHeight = std::abs(line.m_config.m_ascent) + std::abs(line.m_config.m_descent);
 		float const baseline   = content.m_mins.y + (content.GetHeight() - lineHeight) * 0.5f + line.m_config.m_ascent;
 		for (TextLineGlyph const& glyph : line.m_glyphs)
@@ -1053,10 +1064,22 @@ void LineEdit::DrawContent()
 			target.m_position = clippedMin;
 			target.m_size     = clippedMax - clippedMin;
 			Rect2 source;
-			source.m_position = clippedMin - position;
+			source.m_position = texture->m_sourceRect.m_position + clippedMin - position;
 			source.m_size     = target.m_size;
-			DrawTextureRectRegion(texture->m_texture, target, source, textColor);
+			if (atlas != texture->m_texture)
+			{
+				flushText();
+				atlas = texture->m_texture;
+			}
+			IntVec2 const dimensions = atlas->GetDimensions();
+			Vector2 const uvMin(source.m_position.x / dimensions.x, source.m_position.y / dimensions.y);
+			Vector2 const uvMax((source.m_position.x + source.m_size.x) / dimensions.x,
+				(source.m_position.y + source.m_size.y) / dimensions.y);
+			AddVertsForAABB2D(vertices, indices, AABB2(target.m_position, target.m_position + target.m_size),
+				textColor, uvMin, uvMax);
 		}
+
+		flushText();
 	}
 
 	if (m_caretVisible && m_editable && !m_disabled && HasFocus() && GetViewport()->IsWindowFocused())

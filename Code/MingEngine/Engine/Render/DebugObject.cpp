@@ -234,8 +234,8 @@ void DebugObject::BuildText(RID font, int messageLine)
 			Vector2 const size = Vector2(static_cast<float>(bitmap.m_width), static_cast<float>(bitmap.m_height)) * scale;
 			if (screen)
 			{
-				m_server->CanvasItemAddTextureRect(m_canvasItem, texture->m_texture->GetTextureRID(),
-					Rect2{position, size}, false, GetCurrentColor());
+				m_server->CanvasItemAddTextureRectRegion(m_canvasItem, texture->m_texture->GetTextureRID(),
+					Rect2{position, size}, texture->m_sourceRect, GetCurrentColor());
 			}
 			else
 			{
@@ -247,10 +247,14 @@ void DebugObject::BuildText(RID font, int messageLine)
 				Vector3 const b = point(position.x + size.x, position.y);
 				Vector3 const c = point(position.x + size.x, position.y + size.y);
 				Vector3 const d = point(position.x, position.y + size.y);
+				IntVec2 const atlasSize = texture->m_texture->GetDimensions();
+				Vector2 const uvMin(texture->m_sourceRect.m_position.x / atlasSize.x, texture->m_sourceRect.m_position.y / atlasSize.y);
+				Vector2 const uvMax((texture->m_sourceRect.m_position.x + texture->m_sourceRect.m_size.x) / atlasSize.x,
+					(texture->m_sourceRect.m_position.y + texture->m_sourceRect.m_size.y) / atlasSize.y);
 				std::vector<Vertex> vertices = {
-					Vertex(a, Color::White, Vector2(0.f, 0.f)), Vertex(b, Color::White, Vector2(1.f, 0.f)),
-					Vertex(c, Color::White, Vector2(1.f, 1.f)), Vertex(a, Color::White, Vector2(0.f, 0.f)),
-					Vertex(c, Color::White, Vector2(1.f, 1.f)), Vertex(d, Color::White, Vector2(0.f, 1.f))};
+					Vertex(a, Color::White, uvMin), Vertex(b, Color::White, Vector2(uvMax.x, uvMin.y)),
+					Vertex(c, Color::White, uvMax), Vertex(a, Color::White, uvMin),
+					Vertex(c, Color::White, uvMax), Vertex(d, Color::White, Vector2(uvMin.x, uvMax.y))};
 				AddMesh(vertices, texture->m_texture);
 			}
 		}

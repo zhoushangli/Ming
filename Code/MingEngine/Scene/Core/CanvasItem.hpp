@@ -18,6 +18,7 @@ class RenderServer;
 class CanvasItem : public Node
 {
 	MCLASS(CanvasItem, Node);
+	friend class SceneTree;
 
 public:
 	enum
@@ -60,6 +61,8 @@ protected:
 	// he just need to care about what he looks like in his own local space, not the global space.
 	void DrawRect(AABB2 const& rect, Color const& color);
 	void DrawTriangles(std::vector<Vertex> const& vertices);
+	void DrawTriangles(std::vector<Vertex> const& vertices, std::vector<unsigned int> const& indices,
+		Ref<TextureResource> const& texture = {});
 	void DrawTextureRect(
 		Ref<TextureResource> const& texture,
 		Rect2 const&                rect,
@@ -75,6 +78,9 @@ protected:
 	void SyncPosition();
 
 	void OnNotification(int notification);
+
+private:
+	void FlushRedraw();
 
 private:
 	bool m_visible       = true;

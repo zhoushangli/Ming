@@ -1,4 +1,5 @@
 #include "MingEngine/Scene/GUI/Label.hpp"
+#include "MingEngine/Core/Render/VertexUtils.hpp"
 
 #include "MingEngine/Engine/Application/Engine.hpp"
 #include "MingEngine/Scene/GUI/ThemeDatabase.hpp"
@@ -207,6 +208,16 @@ void Label::DrawText()
 		break;
 	}
 
+	std::vector<Vertex> vertices;
+	std::vector<unsigned int> indices;
+	Ref<TextureResource> atlas;
+	auto flushText = [&]()
+	{
+		DrawTriangles(vertices, indices, atlas);
+		vertices.clear();
+		indices.clear();
+	};
+
 	for (TextLine const& line : m_lines)
 	{
 		float x = 0.f;
@@ -248,14 +259,26 @@ void Label::DrawText()
 			target.m_position = start;
 			target.m_size     = end - start;
 			Rect2 source;
-			source.m_position = start - position;
+			source.m_position = texture->m_sourceRect.m_position + start - position;
 			source.m_size     = target.m_size;
-			DrawTextureRectRegion(texture->m_texture, target, source, m_themeCache.font_color);
+			if (atlas != texture->m_texture)
+			{
+				flushText();
+				atlas = texture->m_texture;
+			}
+			IntVec2 const dimensions = atlas->GetDimensions();
+			Vector2 const uvMin(source.m_position.x / dimensions.x, source.m_position.y / dimensions.y);
+			Vector2 const uvMax((source.m_position.x + source.m_size.x) / dimensions.x,
+				(source.m_position.y + source.m_size.y) / dimensions.y);
+			AddVertsForAABB2D(vertices, indices, AABB2(target.m_position, target.m_position + target.m_size),
+				m_themeCache.font_color, uvMin, uvMax);
 		}
 
 		y += std::abs(line.m_config.m_ascent) + std::abs(line.m_config.m_descent)
 			 + std::max(0.f, line.m_config.m_lineGap) + std::max(0, m_layoutLineSpacing);
 	}
+
+	flushText();
 }
 
 void Label::OnNotification(int notification)

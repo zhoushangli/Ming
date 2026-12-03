@@ -26,6 +26,9 @@ public:
 	void FlushPendingNode();
 	void QueueTransformChangedNode(ObjectID nodeID);
 	void FlushTransformChangedNodes();
+	void QueueCanvasRedraw(ObjectID nodeID);
+	void CancelCanvasRedraw(ObjectID nodeID);
+	void FlushCanvasRedraw();
 
 	void      Process(float deltaSeconds);
 	void      PhysicsProcess(float fixedDeltaSeconds);
@@ -60,6 +63,7 @@ protected:
 	std::vector<ObjectID> m_pendingDestroyNodes;
 	std::vector<ObjectID> m_transformChangedNodes;
 	std::vector<ObjectID> m_pendingContainerUpdate;
+	std::vector<ObjectID> m_pendingCanvasRedraw;
 
 	std::vector<Node*> m_registeredNodes;
 

@@ -165,6 +165,16 @@ struct FrameConstants
 
 static const int kFrameConstantsSlot = 5;
 
+struct ShadowConstants
+{
+	Matrix4x4 m_worldToLightClip = Matrix4x4::Identity;
+	float m_depthBias = 0.0001f;
+	int m_enabled = 0;
+	float m_padding[2] = {};
+};
+
+static const int kShadowConstantsSlot = 7;
+
 enum class BuiltinConstantBufferType
 {
 	Light,
@@ -172,6 +182,7 @@ enum class BuiltinConstantBufferType
 	Model,
 	PostProcess,
 	Frame,
+	Shadow,
 	Count
 };
 
@@ -188,4 +199,5 @@ static BuiltinConstantBufferDesc const BuiltinConstantBufferDescs[] = {
 	{ "Model", sizeof(ModelConstants), kModelConstantsSlot },
 	{ "PostProcess", sizeof(PostProcessConstants), kPostProcessConstantsSlot },
 	{ "Frame", sizeof(FrameConstants), kFrameConstantsSlot },
+	{ "Shadow", sizeof(ShadowConstants), kShadowConstantsSlot },
 };

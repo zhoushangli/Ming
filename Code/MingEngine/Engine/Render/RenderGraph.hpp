@@ -44,6 +44,7 @@ public:
 		void SetBackBufferAttachment(IntVec2 resolution);
 		void SetViewport(IntVec2 resolution, IntVec2 topLeft = IntVec2::Zero);
 		void SetProjection(Projection projection);
+		void SetTextureInput(unsigned int slot, RID texture);
 
 		void DrawRequests(std::vector<RenderRequest> const& requests, RID shaderOverride = RID::Invalid);
 		void DrawFullscreen(RID shader, std::vector<MaterialTextureBinding> const& inputs);
@@ -59,12 +60,15 @@ public:
 		bool m_depthReadOnly = false;
 		bool m_backBuffer = false;
 		bool m_invalidAttachments = false;
-		std::optional<Projection> m_projection;
+		// Always hold a projection; fullscreen and clear passes use the identity default without requiring a camera.
+		// e.g. AddFullscreenPass() resets this value instead of representing an absent projection.
+		Projection m_projection;
 		IntVec2 m_backBufferResolution = IntVec2::Zero;
 		IntVec2 m_resolution = IntVec2::Zero;
 		IntVec2 m_topLeft = IntVec2::Zero;
 		bool m_customViewport = false;
 		std::vector<DrawCommand> m_draws;
+		std::vector<MaterialTextureBinding> m_inputs;
 	};
 
 public:
@@ -75,6 +79,8 @@ public:
 	RasterPass& AddFullscreenPass(char const* name);
 
 private:
-	std::optional<Projection> m_projection;
+	// Default to identity before SetProjection(); geometry recording must supply the intended view.
+	// e.g. Reset() discards the previous pipeline view, and AddRasterPass() copies this value.
+	Projection m_projection;
 	std::deque<RasterPass> m_passes;
 };

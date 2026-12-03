@@ -69,7 +69,7 @@ public:
 	// because we need to bind both world camera and UI camera in one render
 	void BindCamera(Projection const& projection);
 
-	bool BindMaterial(MaterialData const* material, RID defaultWhite, RID defaultNormal, RID defaultSGE);
+	bool BindMaterial(MaterialData const* material);
 
 	void ClearScreen(Color const& clearColor);
 	void SetBlendMode(BlendMode blendMode);
@@ -84,6 +84,7 @@ public:
 	void DrawVertexBuffer(VertexBuffer* vertexBuffer);
 	void DrawIndexedVertexBuffer(VertexBuffer* vertexBuffer, IndexBuffer* indexBuffer);
 	uint64_t GetDrawCallCount() const { return m_drawCallCount; }
+	uint64_t GetGeometryUploadCount() const { return m_geometryUploadCount; }
 
 	// High-level bind helpers used by gameplay/render features
 	void BindTexture(TextureData* textureOrNull);
@@ -144,6 +145,7 @@ public:
 	}
 
 	void                 UnbindAllShaderResourceViews();
+	void                 UnbindMaterialTextures();
 	void                 BindBackBuffer();
 
 	template <typename T>
@@ -224,6 +226,7 @@ private:
 	std::vector<uint8_t> m_fragmentShaderByteCode;
 
 	uint64_t        m_drawCallCount = 0;
+	uint64_t        m_geometryUploadCount = 0;
 	ConstantBuffer* m_materialParameterBuffer = nullptr;
 	unsigned int    m_materialParameterBufferCapacity = 0;
 

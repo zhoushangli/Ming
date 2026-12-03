@@ -1,4 +1,5 @@
 #include "MingEngine/Editor/UI/Panels/OutputPanel.hpp"
+#include "MingEngine/Core/Render/VertexUtils.hpp"
 #include "MingEngine/Core/Object/ClassDatabase.hpp"
 #include "MingEngine/Scene/GUI/TabContainer.hpp"
 #include "MingEngine/Scene/GUI/ScrollContainer.hpp"
@@ -267,6 +268,16 @@ private:
 			return;
 		}
 
+		std::vector<Vertex> vertices;
+		std::vector<unsigned int> indices;
+		Ref<TextureResource> atlas;
+		auto flushText = [&]()
+		{
+			DrawTriangles(vertices, indices, atlas);
+			vertices.clear();
+			indices.clear();
+		};
+
 		for (TextLineGlyph const& glyph : line.m_glyphs)
 		{
 			GlyphTexture const* texture =
@@ -280,10 +291,21 @@ private:
 			Rect2 target;
 			target.m_position = Vector2(x + glyph.m_posX + bitmap.m_offsetX, y + line.m_config.m_ascent + bitmap.m_offsetY);
 			target.m_size = Vector2(static_cast<float>(bitmap.m_width), static_cast<float>(bitmap.m_height));
-			Rect2 source;
-			source.m_size = target.m_size;
-			DrawTextureRectRegion(texture->m_texture, target, source, color);
+			Rect2 source = texture->m_sourceRect;
+			if (atlas != texture->m_texture)
+			{
+				flushText();
+				atlas = texture->m_texture;
+			}
+			IntVec2 const dimensions = atlas->GetDimensions();
+			Vector2 const uvMin(source.m_position.x / dimensions.x, source.m_position.y / dimensions.y);
+			Vector2 const uvMax((source.m_position.x + source.m_size.x) / dimensions.x,
+				(source.m_position.y + source.m_size.y) / dimensions.y);
+			AddVertsForAABB2D(vertices, indices, AABB2(target.m_position, target.m_position + target.m_size),
+				color, uvMin, uvMax);
 		}
+
+		flushText();
 	}
 
 	void DrawLog()

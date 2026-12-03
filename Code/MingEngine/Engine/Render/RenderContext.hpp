@@ -196,7 +196,7 @@ struct RenderFrameData
 	RID m_sceneNormal = RID::Invalid;
 	RID m_output = RID::Invalid;
 
-	Matrix4x4 m_mainLightTransform = Matrix4x4::Identity;
+	Projection m_mainLightProjection;
 	RID m_mainLightShadowMap = RID::Invalid;
 	bool m_hasMainLight = false;
 };

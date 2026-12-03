@@ -11,6 +11,7 @@
 
 #include "MingEngine/Engine/Render/DebugGizmos.hpp"
 #include "MingEngine/Core/Clock.hpp"
+#include "MingEngine/Scene/Core/SceneTree.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -354,6 +355,12 @@ void Engine::Render() const
 {
 	if (m_renderServer != nullptr)
 	{
+		if (SceneTree* tree = m_sceneSystem->GetSceneTree())
+		{
+			tree->FlushContainerUpdate();
+			tree->FlushCanvasRedraw();
+		}
+
 		m_debugGizmos->PrepareRenderData();
 		m_renderServer->Render();
 	}

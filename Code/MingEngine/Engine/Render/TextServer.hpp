@@ -3,6 +3,7 @@
 #include "MingEngine/Core/Object/Object.hpp"
 
 #include "MingEngine/Core/Render/RID.hpp"
+#include "MingEngine/Core/Math/Rect2.hpp"
 #include "MingEngine/Core/String.hpp"
 #include "MingEngine/Scene/Resource/TextureResource.hpp"
 
@@ -57,6 +58,7 @@ struct GlyphTexture
 {
 	GlyphImage           m_bitmap;
 	Ref<TextureResource> m_texture;
+	Rect2                m_sourceRect;
 };
 
 struct FontData;
