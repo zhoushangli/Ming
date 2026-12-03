@@ -21,42 +21,35 @@ float GetViewportAspect(ViewportData const* viewport)
 
 Render3D::Render3D(RenderServer& server, RenderBackend& backend) : m_server(server), m_backend(backend)
 {
-	m_passes.push_back(MemNew<SkyboxPass>());
-	m_passes.push_back(MemNew<OpaquePass>());
+	// 1) Retain the disabled implementation for the render graph migration.
+	// m_passes.push_back(MemNew<SkyboxPass>());
+	// m_passes.push_back(MemNew<OpaquePass>());
+	// m_passes.push_back(MemNew<TransparentPass>());
 }
 
 Render3D::~Render3D()
 {
-	for (RenderPass* pass : m_passes)
-	{
-		MemDelete(pass);
-	}
+	// 1) Retain the disabled implementation for the render graph migration.
+	// for (RenderPass* pass : m_passes)
+	// {
+	// 	MemDelete(pass);
+	// }
 }
 
-void Render3D::Render(ViewportData* viewport, CameraData const& camera)
+void Render3D::Render(ViewportData*, CameraData const&)
 {
-	m_backend.SetViewport(viewport->m_outputResolution, viewport->m_outputRect.m_mins);
-	Projection projection(camera, GetViewportAspect(viewport));
-	m_backend.BindCamera(projection);
-
-	RenderPassContext context{m_server, m_backend, viewport};
-	for (RenderPass* pass : m_passes)
-	{
-		pass->Execute(context);
-	}
-
-	// RenderPostProcess(viewport, projection);
-}
-
-void Render3D::RenderOverlay(ViewportData const* viewport, CameraData const& camera)
-{
-	Projection projection(camera, GetViewportAspect(viewport));
-	m_backend.BindRenderTarget(viewport->m_viewportOutputTexture);
-	m_backend.BindCamera(projection);
-	for (RenderRequest const& request : viewport->m_renderRequests[(int)RenderRequestPass::EditorOverlay])
-	{
-		m_server.ExecuteRenderRequest(request);
-	}
+	// 1) Retain the disabled implementation for the render graph migration.
+	// m_backend.SetViewport(viewport->m_outputResolution, viewport->m_outputRect.m_mins);
+	// Projection projection(camera, GetViewportAspect(viewport));
+	// m_backend.BindCamera(projection);
+	//
+	// RenderPassContext context{m_server, m_backend, viewport};
+	// for (RenderPass* pass : m_passes)
+	// {
+	// 	pass->Execute(context);
+	// }
+	//
+	// // RenderPostProcess(viewport, projection);
 }
 
 // Post-processing is retained here for a later implementation pass.

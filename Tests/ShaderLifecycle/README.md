@@ -1,5 +1,26 @@
 # Ming Shader 生命周期
 
+## Canvas 矩形合批 / Canvas rectangle batching
+
+`CommandRect` 在读取并完成位置、UV 和 CPU 裁剪计算后，按现有顺序积累顶点。相邻矩形的最终 Material RID、Diffuse 纹理 RID 和 sampler 相同即可合并；矩形固定使用 UI Pass、单位模型矩阵和零优先级。允许跨 CanvasItem 和 CanvasLayer，不跨 Viewport。三角形命令结束当前矩形批次，继续单独绘制；原有命令不被改写。
+
+`RenderRequest::m_canvas` 携带独立的 Diffuse 图片与 sampler，替代通用 `m_textureOverrides`。`BindMaterial()` 只绑定材质；Canvas 绘制随后绑定 t0/s0。未提供 Canvas 数据的普通 3D 请求保持材质纹理绑定；Canvas 空图片使用白纹理。材质为空仍使用默认 StandardMaterial2D / StandardMaterial3D。
+
+Each batch uploads once to a per-viewport reusable vertex buffer and produces one request and one Draw. Buffer size matches the effective vertex count; viewport destruction releases the pool. Commands remain retained descriptions, and triangles remain separate draws. Canvas Diffuse inputs are independent of material parameters; ordinary 3D draws retain their material textures. Texture RID ownership, refresh and SubViewport resolution follow the existing rules below.
+
+```powershell
+.\Tests\RunShaderLifecycleVerification.ps1 -SkipBuild -CanvasOnly -PreviewExecutable CanvasBatchVerification.exe
+# Add -Preview to keep the existing shader/Canvas gallery visible after verification.
+```
+
+验证覆盖实际 Backend Draw 计数（1000 个连续矩形为 1 次 Draw）、跨 Item/Layer、纹理/材质/sampler 拆批、独立 UV 与颜色、区域和翻转、裁剪、透明覆盖、三角形隔断、缓冲区缩减/清空/释放、无效绑定、纹理生命周期、SubViewport 和普通 3D 材质纹理。`RenderBackend::GetDrawCallCount()` 返回 Backend 生命周期内累计的实际 Draw 调用数；局部验证比较前后差值，不包含其他 Viewport。
+
+The Canvas-only entry runs GPU readback and actual Draw-count checks, reuses existing texture-lifetime coverage, and checks the existing 3D material gallery. It does not run the unrelated parser or full renderer suite.
+
+本次桌面复核使用临时 ShaderParameterPreview 项目：编辑器文字/图标、Scene 菜单开关和覆盖、节点选择、材质球 SubViewport 预览、Create Node 列表滚动裁剪均正常；未进行额外 DPI 矩阵或完整交互回归。Godot 职责参考为本地提交 `75ef98777c` 的 `renderer_canvas_render.h::CommandRect`（命令持有 texture，Item 另持有 material）；不复制 Godot 的批次实现。
+
+Desktop review in the temporary ShaderParameterPreview project passed text/icons, Scene menu overlap and dismissal, node selection, material SubViewport preview, and Create Node list scrolling/clipping. Additional DPI combinations and full interaction regression were not run. The ownership reference is local Godot commit `75ef98777c`, `renderer_canvas_render.h::CommandRect`, which stores its texture independently of the Item material; Ming retains its own batching implementation.
+
 ## 固定表面采样器 / Fixed surface samplers
 
 表面 shader 提供 `PointClampSampler`、`BilinearClampSampler`、`PointWrapSampler`、`BilinearWrapSampler`，分别保留 `s12`、`s13`、`s14`、`s15`。纹理槽位与 sampler 槽位独立。Bilinear 沿用现有过滤状态，包含线性 mip 过滤。`DiffuseSampler` 继续遵循材质或 CanvasItem 最终生效的采样设置，修改设置不重新编译 shader。
@@ -263,3 +284,54 @@ Shared materials resolve the latest data at draw time: submitting red A, changin
 The shader lifecycle harness verifies GPU blending, depth tests/writes, culling, wireframe, postprocess bypass with configured passes and custom inputs/outputs, stale RIDs and viewport resize. Postprocess execution and Ping/Pong allocation are temporarily disabled; the scene color is copied unchanged before UI composition. Invalid-input fixtures intentionally emit diagnostics.
 
 ????????????? Ping/Pong ??????????????? UI???????????????????3D ? 2D ?????????? Viewport ??????
+
+## RenderStorage / RenderGraph ??
+
+`RenderServer` ?? `RenderStorage` ?????? Graph?Storage ?? RID ??????? Shader ?????????????Server ??????????Pipeline ??? Feature ? Pass?
+
+Pass ?? `AddRasterPass()` ? `AddFullscreenPass()`????????????????? `DrawRequests()` / `DrawFullscreen()`????? Begin/End??? Pass ???? Server ????????UI ???? UI ????? Pass ???????????????????????????? `SetViewport()` ???
+
+????????? `TextureCreate(TextureResource)` ??????? `TextureFree()` ?????????? TextureData ?????????????????????? Graph ???? Server ????????????????? `RenderServerVerification` ????????????
+
+Graph ???????????????RID ????? GPU buffer ???????????????????????`ExecuteRenderGraph()` ????????????????????????????????? Pass????????????????????
+
+??????????????????????/??????? Viewport ?????????????????????????? Pipeline ???Server ????????DebugGizmos ?????????
+
+## Main-light shadow depth
+
+Run only RenderGraph and main-light shadow depth checks after a Debug build:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File Tests/RunShaderLifecycleVerification.ps1 -SkipBuild -RenderGraphOnly -PreviewExecutable MainLightShadowVerification.exe
+```
+
+The shadow checks cover GPU depth writes, model transforms, shader overrides, per-pass viewport sizes, ordinary draw restoration, viewport frame preparation, fixed-size shadow map lifetime, and invalid override handling. The temporary light camera position and orientation remain provisional; this does not validate final scene shadow coverage or lighting.
+
+## DebugGizmos instance rendering
+
+`Engine` owns `m_debugGizmos`. C++ callers use `g_engine->m_debugGizmos`; world methods take a Scenario RID first, while screen text and messages take a Viewport RID. Calls run on the engine thread. A negative duration persists until cleared, zero lasts for the submitting frame, and positive durations use system frame time even while hidden.
+
+`DebugObject` owns ordinary mesh/material resources and Instance3D RIDs, or CanvasItems attached to a per-viewport CanvasLayer. X-ray instances share geometry. Text uses the default FontResource and cached TextServer glyph textures. RenderServer has no DebugGizmos include, lifecycle call, preparation hook, or queue merge.
+
+Viewport destruction clears its scenario and screen content before freeing the target RIDs. Code managing raw server RIDs must call `ClearScenario` / `ClearViewport` before freeing those targets. `Clear()` releases all drawing resources; `Shutdown()` also releases the service's font reference.
+
+Run the existing harness after the Debug build:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File Tests/RunShaderLifecycleVerification.ps1 -SkipBuild -PreviewExecutable ShaderLifecycleDebugGizmosPreview.exe
+```
+
+Open the dedicated interactive preview from the repository root:
+
+```powershell
+Push-Location Run
+.\ShaderLifecycleDebugGizmosPreview.exe ..\Temporary\ShaderLifecycleVerification\Project --debug-gizmos-preview
+Pop-Location
+```
+
+Verification on 2026-12-02:
+
+- Debug build passed; the build reported the existing unreachable-code and CRT-library warnings.
+- `DEBUG_GIZMOS: PASS`: real GPU readback covers scenario isolation and shared-world visibility, wireframe, depth modes, color interpolation, zero/positive/negative lifetimes, hidden expiry, screen/world text, message order/repacking, invalid targets, collider call sites, and target destruction. The existing shader, render graph, pipeline and Canvas checks also passed; their deliberate invalid-input diagnostics are expected.
+- Desktop editor check at 100% and 125%: selection messages, camera/light gizmos and the corner axis indicator were visible; a transform handle drag changed the Inspector value, Undo restored it, and Play/Stop returned normally with game exit code 0. The original 125% setting was restored.
+- The dedicated preview launched successfully. Its separate screenshot review was interrupted by the Computer Use helper; no visual acceptance is claimed for that preview. Collider geometry was checked by GPU readback rather than a desktop collision-debug toggle, which the current legacy colliders do not expose.

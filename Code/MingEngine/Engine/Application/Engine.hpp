@@ -14,6 +14,7 @@
 #include <functional>
 
 class WorkerThreadPool;
+class DebugGizmos;
 
 struct EngineConfig
 {
@@ -63,6 +64,7 @@ public:
 	PhysicsServer* m_physicsServer = nullptr;
 
 	RenderServer* m_renderServer = nullptr;
+	DebugGizmos* m_debugGizmos = nullptr;
 	TextServer*   m_textServer   = nullptr;
 
 private:

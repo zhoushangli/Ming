@@ -360,9 +360,6 @@
     <ClCompile Include="Engine\Render\ConstantBuffer.cpp">
       <Filter>Engine\Render</Filter>
     </ClCompile>
-    <ClCompile Include="Engine\Render\D3D11RenderBackend.cpp">
-      <Filter>Engine\Render</Filter>
-    </ClCompile>
     <ClCompile Include="Engine\Render\DebugGizmos.cpp">
       <Filter>Engine\Render</Filter>
     </ClCompile>
@@ -640,6 +637,15 @@
       <Filter>Scene\GUI</Filter>
     </ClCompile>
     <ClCompile Include="Engine\Render\RenderTypes.cpp">
+      <Filter>Engine\Render</Filter>
+    </ClCompile>
+    <ClCompile Include="Engine\Render\RenderGraph.cpp">
+      <Filter>Engine\Render</Filter>
+    </ClCompile>
+    <ClCompile Include="Engine\Render\RenderPipeline.cpp">
+      <Filter>Engine\Render</Filter>
+    </ClCompile>
+    <ClCompile Include="Engine\Render\RenderPasses.cpp">
       <Filter>Engine\Render</Filter>
     </ClCompile>
     <ClCompile Include="Engine\Render\RenderBackend.cpp">
@@ -963,9 +969,6 @@
       <Filter>Engine\Render</Filter>
     </ClInclude>
     <ClInclude Include="Engine\Render\ConstantBuffer.hpp">
-      <Filter>Engine\Render</Filter>
-    </ClInclude>
-    <ClInclude Include="Engine\Render\D3D11RenderBackend.hpp">
       <Filter>Engine\Render</Filter>
     </ClInclude>
     <ClInclude Include="Engine\Render\DebugGizmos.hpp">
@@ -1316,6 +1319,21 @@
     <ClInclude Include="Engine\Render\RenderPass.hpp">
       <Filter>Engine\Render</Filter>
     </ClInclude>
+    <ClInclude Include="Engine\Render\RenderGraph.hpp">
+      <Filter>Engine\Render</Filter>
+    </ClInclude>
+    <ClInclude Include="Engine\Render\RenderStorage.hpp">
+      <Filter>Engine\Render</Filter>
+    </ClInclude>
+    <ClInclude Include="Engine\Render\RenderFeature.hpp">
+      <Filter>Engine\Render</Filter>
+    </ClInclude>
+    <ClInclude Include="Engine\Render\RenderPipeline.hpp">
+      <Filter>Engine\Render</Filter>
+    </ClInclude>
+    <ClInclude Include="Engine\Render\RenderPasses.hpp">
+      <Filter>Engine\Render</Filter>
+    </ClInclude>
     <ClInclude Include="Engine\Render\RenderBackend.hpp">
       <Filter>Engine\Render</Filter>
     </ClInclude>
@@ -1399,33 +1417,79 @@
     </ClInclude>
   </ItemGroup>
   <ItemGroup>
-    <ClCompile Include="Scene\GUI\SpinBox.cpp"><Filter>Scene\GUI</Filter></ClCompile>
-    <ClInclude Include="Scene\GUI\SpinBox.hpp"><Filter>Scene\GUI</Filter></ClInclude>
-    <ClCompile Include="Scene\GUI\OptionButton.cpp"><Filter>Scene\GUI</Filter></ClCompile>
-    <ClInclude Include="Scene\GUI\OptionButton.hpp"><Filter>Scene\GUI</Filter></ClInclude>
-    <ClCompile Include="Scene\GUI\PopupPanel.cpp"><Filter>Scene\GUI</Filter></ClCompile>
-    <ClInclude Include="Scene\GUI\PopupPanel.hpp"><Filter>Scene\GUI</Filter></ClInclude>
-    <ClCompile Include="Scene\GUI\ScrollContainer.cpp"><Filter>Scene\GUI</Filter></ClCompile>
-    <ClInclude Include="Scene\GUI\ScrollContainer.hpp"><Filter>Scene\GUI</Filter></ClInclude>
-    <ClInclude Include="Editor\UI\Inspector\InspectorPropertyVec2.hpp"><Filter>Editor\UI\Inspector</Filter></ClInclude>
-    <ClInclude Include="Editor\UI\Inspector\InspectorPropertyEnum.hpp"><Filter>Editor\UI\Inspector</Filter></ClInclude>
+    <ClCompile Include="Scene\GUI\SpinBox.cpp">
+      <Filter>Scene\GUI</Filter>
+    </ClCompile>
+    <ClInclude Include="Scene\GUI\SpinBox.hpp">
+      <Filter>Scene\GUI</Filter>
+    </ClInclude>
+    <ClCompile Include="Scene\GUI\OptionButton.cpp">
+      <Filter>Scene\GUI</Filter>
+    </ClCompile>
+    <ClInclude Include="Scene\GUI\OptionButton.hpp">
+      <Filter>Scene\GUI</Filter>
+    </ClInclude>
+    <ClCompile Include="Scene\GUI\PopupPanel.cpp">
+      <Filter>Scene\GUI</Filter>
+    </ClCompile>
+    <ClInclude Include="Scene\GUI\PopupPanel.hpp">
+      <Filter>Scene\GUI</Filter>
+    </ClInclude>
+    <ClCompile Include="Scene\GUI\ScrollContainer.cpp">
+      <Filter>Scene\GUI</Filter>
+    </ClCompile>
+    <ClInclude Include="Scene\GUI\ScrollContainer.hpp">
+      <Filter>Scene\GUI</Filter>
+    </ClInclude>
+    <ClInclude Include="Editor\UI\Inspector\InspectorPropertyVec2.hpp">
+      <Filter>Editor\UI\Inspector</Filter>
+    </ClInclude>
+    <ClInclude Include="Editor\UI\Inspector\InspectorPropertyEnum.hpp">
+      <Filter>Editor\UI\Inspector</Filter>
+    </ClInclude>
   </ItemGroup>
   <ItemGroup>
-    <ClCompile Include="Scene\GUI\Tree.cpp"><Filter>Scene\GUI</Filter></ClCompile>
-    <ClInclude Include="Scene\GUI\Tree.hpp"><Filter>Scene\GUI</Filter></ClInclude>
-    <ClCompile Include="Scene\GUI\TabContainer.cpp"><Filter>Scene\GUI</Filter></ClCompile>
-    <ClInclude Include="Scene\GUI\TabContainer.hpp"><Filter>Scene\GUI</Filter></ClInclude>
-    <ClCompile Include="Scene\GUI\SubViewportContainer.cpp"><Filter>Scene\GUI</Filter></ClCompile>
-    <ClInclude Include="Scene\GUI\SubViewportContainer.hpp"><Filter>Scene\GUI</Filter></ClInclude>
-    <ClCompile Include="Editor\UI\EditorUINative.cpp"><Filter>Editor\UI</Filter></ClCompile>
+    <ClCompile Include="Scene\GUI\Tree.cpp">
+      <Filter>Scene\GUI</Filter>
+    </ClCompile>
+    <ClInclude Include="Scene\GUI\Tree.hpp">
+      <Filter>Scene\GUI</Filter>
+    </ClInclude>
+    <ClCompile Include="Scene\GUI\TabContainer.cpp">
+      <Filter>Scene\GUI</Filter>
+    </ClCompile>
+    <ClInclude Include="Scene\GUI\TabContainer.hpp">
+      <Filter>Scene\GUI</Filter>
+    </ClInclude>
+    <ClCompile Include="Scene\GUI\SubViewportContainer.cpp">
+      <Filter>Scene\GUI</Filter>
+    </ClCompile>
+    <ClInclude Include="Scene\GUI\SubViewportContainer.hpp">
+      <Filter>Scene\GUI</Filter>
+    </ClInclude>
+    <ClCompile Include="Editor\UI\EditorUINative.cpp">
+      <Filter>Editor\UI</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
-    <ClInclude Include="Scene\Resource\Theme.hpp"><Filter>Scene\Resource</Filter></ClInclude>
-    <ClCompile Include="Scene\Resource\Theme.cpp"><Filter>Scene\Resource</Filter></ClCompile>
-    <ClInclude Include="Scene\Resource\ThemeStyleBox.hpp"><Filter>Scene\Resource</Filter></ClInclude>
-    <ClCompile Include="Scene\Resource\ThemeStyleBox.cpp"><Filter>Scene\Resource</Filter></ClCompile>
-    <ClInclude Include="Scene\GUI\ThemeDatabase.hpp"><Filter>Scene\GUI</Filter></ClInclude>
-    <ClCompile Include="Scene\GUI\ThemeDatabase.cpp"><Filter>Scene\GUI</Filter></ClCompile>
+    <ClInclude Include="Scene\Resource\Theme.hpp">
+      <Filter>Scene\Resource</Filter>
+    </ClInclude>
+    <ClCompile Include="Scene\Resource\Theme.cpp">
+      <Filter>Scene\Resource</Filter>
+    </ClCompile>
+    <ClInclude Include="Scene\Resource\ThemeStyleBox.hpp">
+      <Filter>Scene\Resource</Filter>
+    </ClInclude>
+    <ClCompile Include="Scene\Resource\ThemeStyleBox.cpp">
+      <Filter>Scene\Resource</Filter>
+    </ClCompile>
+    <ClInclude Include="Scene\GUI\ThemeDatabase.hpp">
+      <Filter>Scene\GUI</Filter>
+    </ClInclude>
+    <ClCompile Include="Scene\GUI\ThemeDatabase.cpp">
+      <Filter>Scene\GUI</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="Editor\EditorThemeManager.cpp">
@@ -1453,10 +1517,18 @@
     </None>
   </ItemGroup>
   <ItemGroup>
-    <ClCompile Include="Core\OS\Thread.cpp"><Filter>Core\OS</Filter></ClCompile>
-    <ClInclude Include="Core\OS\Thread.hpp"><Filter>Core\OS</Filter></ClInclude>
-    <ClCompile Include="Core\OS\WorkerThreadPool.cpp"><Filter>Core\OS</Filter></ClCompile>
-    <ClInclude Include="Core\OS\WorkerThreadPool.hpp"><Filter>Core\OS</Filter></ClInclude>
+    <ClCompile Include="Core\OS\Thread.cpp">
+      <Filter>Core\OS</Filter>
+    </ClCompile>
+    <ClInclude Include="Core\OS\Thread.hpp">
+      <Filter>Core\OS</Filter>
+    </ClInclude>
+    <ClCompile Include="Core\OS\WorkerThreadPool.cpp">
+      <Filter>Core\OS</Filter>
+    </ClCompile>
+    <ClInclude Include="Core\OS\WorkerThreadPool.hpp">
+      <Filter>Core\OS</Filter>
+    </ClInclude>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="Editor\UI\Popup\SceneFilePopup.cpp">

@@ -97,4 +97,5 @@ public:
 struct Viewport2DData
 {
 	std::vector<RID> m_canvasLayers;
+	std::vector<VertexBuffer*> m_batchBuffers;
 };

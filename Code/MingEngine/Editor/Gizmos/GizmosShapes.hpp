@@ -22,8 +22,8 @@ public:
 	void UploadGeometry(
 		char const*       shaderName,
 		std::string_view  shaderSource,
-		RenderRequestPass pass  = RenderRequestPass::EditorOverlay,
-		DepthMode         depth = DepthMode::READ_ONLY_ALWAYS);
+		RenderRequestPass pass  = RenderRequestPass::Transparent,
+		DepthMode         depth = DepthMode::DISABLED);
 	void SetGizmoColor(Color const& color);
 	void SetGizmoTexture(Ref<TextureResource> const& texture);
 

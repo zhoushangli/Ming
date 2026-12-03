@@ -13,6 +13,8 @@
 #include "MingEngine/Scene/GUI/Label.hpp"
 #include "MingEngine/Scene/GUI/ColorRect.hpp"
 
+#include "MingEngine/Engine/Render/DebugGizmos.hpp"
+
 #include <algorithm>
 
 Viewport::Viewport()
@@ -33,6 +35,12 @@ Viewport::Viewport()
 
 Viewport::~Viewport()
 {
+	if (g_engine->m_debugGizmos != nullptr)
+	{
+		g_engine->m_debugGizmos->ClearScenario(m_scenarioRID);
+		g_engine->m_debugGizmos->ClearViewport(m_viewportRID);
+	}
+
 	// Viewport GPU resources must be destroyed while Engine and RenderServer still exist.
 	g_engine->m_renderServer->ScenarioFree(m_scenarioRID);
 	g_engine->m_renderServer->CanvasLayerFree(m_canvasLayerRID);

@@ -2,6 +2,34 @@
 
 namespace BuiltinShaders
 {
+
+std::string_view const ShadowCast = R"MING_SHADER(
+cbuffer CameraConstants : register(b2)
+{
+    float4x4 WorldToCameraTransform;
+    float4x4 CameraToRenderTransform;
+    float4x4 RenderToClipTransform;
+    float4x4 CameraToWorldTransform;
+    float4x4 ClipToCameraTransform;
+};
+
+cbuffer ModelConstants : register(b3)
+{
+    float4x4 ModelToWorldTransform;
+    float4 ModelColor;
+};
+
+float4 VertexMain(float3 position : POSITION) : SV_Position
+{
+    float4 worldPosition = mul(ModelToWorldTransform, float4(position, 1.f));
+    float4 cameraPosition = mul(WorldToCameraTransform, worldPosition);
+    return mul(RenderToClipTransform, mul(CameraToRenderTransform, cameraPosition));
+}
+
+void FragmentMain()
+{
+}
+)MING_SHADER";
 namespace
 {
 std::string_view const SurfaceCommonTemplate = R"MING_SHADER(#define COMMON_ENABLE_SURFACE_TEXTURES
@@ -498,7 +526,8 @@ FragmentOutput FragmentMain(VertexToFragment input)
 )MING_SHADER";
 }
 
-std::string BuildSurfaceShaderSource(std::string const& userSource, std::string const& sourcePath, std::string const& uniformSource)
+std::string BuildSurfaceShaderSource(
+	std::string const& userSource, std::string const& sourcePath, std::string const& uniformSource)
 {
 	std::string diagnosticPath;
 	for (char character : sourcePath)
@@ -525,16 +554,15 @@ std::string BuildSurfaceShaderSource(std::string const& userSource, std::string 
 	// 1) Remove a file-leading UTF-8 BOM before inserting the user text inside the combined source.
 	size_t const userOffset = userSource.compare(0, 3, "\xEF\xBB\xBF") == 0 ? 3 : 0;
 	return "#line 1 \"Ming/ShaderCommon.hlsli\"\n" + std::string(SurfaceCommonTemplate)
-		   + "\n#line 1 \"Ming/MaterialConstants\"\n" + uniformSource
-		   + "\n#line 1 \"" + diagnosticPath + "\"\n" + userSource.substr(userOffset)
-		   + "\n#line 1 \"Ming/ShaderEntry.hlsli\"\n" + std::string(SurfaceEntryTemplate);
+		   + "\n#line 1 \"Ming/MaterialConstants\"\n" + uniformSource + "\n#line 1 \"" + diagnosticPath + "\"\n"
+		   + userSource.substr(userOffset) + "\n#line 1 \"Ming/ShaderEntry.hlsli\"\n"
+		   + std::string(SurfaceEntryTemplate);
 }
 
 namespace
 {
 std::string const DefaultLitSource = BuildSurfaceShaderSource(
-	"void vertex(inout VertexContext v) {}\nvoid fragment(inout FragmentContext f) {}\n",
-	"Ming/DefaultLit.hlsl");
+	"void vertex(inout VertexContext v) {}\nvoid fragment(inout FragmentContext f) {}\n", "Ming/DefaultLit.hlsl");
 }
 
 std::string_view const DefaultLit = DefaultLitSource;

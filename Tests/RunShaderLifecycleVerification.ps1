@@ -1,6 +1,9 @@
 param(
     [switch]$SkipBuild,
-    [switch]$Preview
+    [switch]$Preview,
+    [switch]$RenderGraphOnly,
+    [switch]$CanvasOnly,
+    [string]$PreviewExecutable = 'ShaderLifecyclePreview.exe'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -30,10 +33,13 @@ if ($LASTEXITCODE -ne 0)
     throw 'Shader verification compile or link failed.'
 }
 
-& $executable $verificationDirectory
-if ($LASTEXITCODE -ne 0)
+if (-not $RenderGraphOnly -and -not $CanvasOnly)
 {
-    throw 'Shader lifecycle verification failed.'
+    & $executable $verificationDirectory
+    if ($LASTEXITCODE -ne 0)
+    {
+        throw 'Shader lifecycle verification failed.'
+    }
 }
 
 $projectDirectory = Join-Path $verificationDirectory 'Project'
@@ -42,7 +48,7 @@ Copy-Item -Path (Join-Path $PSScriptRoot 'ShaderLifecycle\*.mshader') -Destinati
 [System.IO.File]::WriteAllText((Join-Path $projectDirectory 'project.ming'), '{"type":"ProjectSettings","version":1,"start_scene_path":"res://main.tscn"}')
 [System.IO.File]::WriteAllText((Join-Path $projectDirectory 'main.tscn'), "[ming_scene format=1]`n`n[node name=`"ShaderLifecycle`" type=`"Node3D`" parent=`"`"]`n")
 $testObject = Join-Path $verificationDirectory 'ShaderLifecyclePreview.obj'
-$executable = Join-Path $workspace 'Run\ShaderLifecyclePreview.exe'
+$executable = Join-Path (Join-Path $workspace 'Run') $PreviewExecutable
 $responsePath = Join-Path $verificationDirectory 'preview-link.rsp'
 $objects = Get-ChildItem -LiteralPath (Join-Path $workspace 'Temporary\MingEngine_x64_Debug') -Filter '*.obj' |
     Where-Object { $_.Name -ne 'Main_Windows.obj' } |
@@ -72,6 +78,14 @@ Push-Location (Join-Path $workspace 'Run')
 try
 {
     $previewArguments = @($projectDirectory)
+    if ($CanvasOnly)
+    {
+        $previewArguments += '--canvas-only'
+    }
+    if ($RenderGraphOnly)
+    {
+        $previewArguments += '--render-graph-only'
+    }
     if ($Preview)
     {
         $previewArguments += '--preview'

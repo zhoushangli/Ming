@@ -3,18 +3,18 @@
 #include "MingEngine/Core/Object/Object.hpp"
 
 #include "MingEngine/Core/Render/RID.hpp"
-#include "MingEngine/Engine/Render/RenderContext.hpp"
+#include "MingEngine/Engine/Render/RenderStorage.hpp"
+#include "MingEngine/Engine/Render/RenderGraph.hpp"
 #include "MingEngine/Scene/Resource/MaterialResource.hpp"
 #include "MingEngine/Scene/Resource/MeshResource.hpp"
 #include "MingEngine/Scene/Resource/ShaderResource.hpp"
 
-#include <map>
-#include <unordered_map>
 #include <string>
 #include <string_view>
 
 class Render2D;
 class Render3D;
+class RenderPipeline;
 class RenderBackend;
 class ConstantBuffer;
 
@@ -24,8 +24,15 @@ class RenderServer : public Object
 
 	friend class Render2D;
 	friend class Render3D;
-	friend class SkyboxPass;
-	friend class OpaquePass;
+	friend class RenderServerVerification;
+
+private:
+	struct CanvasBatch
+	{
+		RenderRequest       m_request;
+		std::vector<Vertex> m_vertices;
+		size_t              m_bufferIndex = 0;
+	};
 
 public:
 	explicit RenderServer(RendererServerConfig config);
@@ -41,12 +48,9 @@ public:
 
 	void Render();
 
-	RID           PrepareMaterial(MaterialResource& material);
-	MaterialData* GetMaterialData(RID material);
 	RID           MaterialCreateTransient(MaterialData const& data);
 	ShaderData*   GetShaderData(RID shader);
 	TextureData*  GetTextureData(RID texture);
-	RID           TextureRegister(TextureData* data);
 	void          ShaderFree(RID shader);
 	void          ShaderReplace(RID shader, RID replacement);
 	void          MaterialFree(RID material);
@@ -112,7 +116,6 @@ public:
 	void ViewportSetActive(RID viewport, bool active);
 	void ViewportSetResolution(RID viewport, IntVec2 size);
 	void ViewportSetClearColor(RID viewport, Color color);
-	void ViewportBeginFrame(RID viewport);
 	void ViewportSetPostProcessChain(RID viewport, PostProcessChain const& chain);
 
 	// Camera binding:
@@ -121,7 +124,6 @@ public:
 	void ViewportSetCamera(RID viewport, RID camera);
 	void ViewportFreeCamera(RID viewport, RID camera);
 
-	void ViewportSubmitRenderRequest(RID viewport, RenderRequest const& request);
 	RID  ViewportGetTexture(RID viewport) const;
 	void ViewportSetScenario(RID viewport, RID scenario);
 	void ViewportSetPresentToScreen(RID viewport, bool presentToScreen);
@@ -150,7 +152,6 @@ public:
 	RID  TextureCreate(TextureResource const& textureResource);
 	void TextureFree(RID texture);
 	bool TextureRefresh(RID texture, TextureResource const& textureResource);
-	RID  TextureCreateRenderTarget(char const* name, IntVec2 dimensions);
 
 #pragma endregion
 
@@ -194,38 +195,34 @@ public:
 	Ref<ShaderResource> GetBuiltinShaderResource(
 		std::string const& name, std::string_view source, ShaderConfig config = {});
 
-	// Default resources every system can fall back to; created by Startup() and released before the Backend.
-	// e.g. meshes without a material draw with the default material, requests without a shader use the default unlit
-	Ref<ShaderResource>   GetDefaultUnlitShaderResource() const;
-	Ref<ShaderResource>   GetDefaultLitShaderResource() const;
-	Ref<MaterialResource> GetDefaultMaterialResource() const;
-
-	RID CreateGPUTexture(char const* name, IntVec2 dimensions, int bytesPerTexel, uint8_t const* data);
-
-	void DestroyTexture(RID texture);
-
 	VertexBuffer* CreateVertexBuffer(unsigned int size, unsigned int stride);
 	VertexBuffer* CreateVertexBuffer(void const* data, unsigned int size, unsigned int stride);
 
-	IndexBuffer* CreateIndexBuffer(unsigned int size);
 	IndexBuffer* CreateIndexBuffer(void const* data, unsigned int size, unsigned int stride);
-
-	void UpdateVertexBuffer(VertexBuffer* buffer, void const* data, unsigned int size);
 
 	void CopyCPUToGPU(void const* data, unsigned int size, VertexBuffer* buffer);
 
 private:
 	static void BindMethods();
 
+	void CreateDefaultResources();
+	void ReleaseDefaultResources();
+	Ref<ShaderResource> GetDefaultUnlitShaderResource() const;
+	Ref<MaterialResource> GetDefaultMaterialResource() const;
+
+	RID PrepareMaterial(MaterialResource& material);
+	MaterialData* GetMaterialData(RID material);
+
+	bool ExecuteRenderGraph(RenderGraph const* graph);
+	LightConstants PrepareLightConstants(ViewportData const* viewport);
+	bool ExecuteRenderRequest(RenderRequest const* request, RenderGraph::RasterPass const* pass, RID shaderOverride);
+
 	void OnWindowResized(int width, int height);
-	void RenderViewport(ViewportData* viewport, CameraData* camera);
+	void RenderViewport(ViewportData* viewport);
 	void ResizeViewport(ViewportData* viewport, IntVec2 dimensions);
 	void DestroyViewportResources(ViewportData* viewport);
-	void ClearSceneTargets(ViewportData* viewport);
-	void CopySceneColorToOutput(ViewportData const* viewport);
-	void CopyTextureToBackBuffer(RID colorTexture);
-	void PrepareLightConstants(ViewportData const* viewport);
-	void ExecuteRenderRequest(RenderRequest const& request);
+	RID TextureRegister(TextureData* data);
+	RID CreateGPUTexture(char const* name, IntVec2 dimensions, int bytesPerTexel, uint8_t const* data);
 	RID CreateRenderTargetTexture(char const* name, IntVec2 dimensions);
 	RID CreateDepthStencilTexture(char const* name, IntVec2 dimensions);
 
@@ -242,49 +239,24 @@ private:
 	// e.g. MeshCreate() and MeshRefresh() both go through PrepareMeshData()
 	bool PrepareMeshData(MeshData& data, MeshResource const& meshResource);
 
-	void PrepareCanvasLayerRequests(RID layer, RID viewport, ViewportData* viewportData);
+	void FlushCanvasBatch(ViewportData* viewportData, CanvasBatch& batch);
+	void PrepareCanvasLayerRequests(RID layer, RID viewport, ViewportData* viewportData, CanvasBatch& batch);
 	void PrepareCanvasItemRequests(
 		RID            item,
 		RID            viewport,
 		ViewportData*  viewportData,
+		CanvasBatch&   batch,
 		Vector2 const& parentPosition,
 		AABB2 const*   parentClip   = nullptr,
 		TextureFilter  parentFilter = TextureFilter::Inherit,
 		TextureRepeat  parentRepeat = TextureRepeat::Inherit);
 
 private:
-	RenderBackend* m_renderBackend = nullptr;
-	Render2D*      m_render2D      = nullptr;
-	Render3D*      m_render3D      = nullptr;
-	bool           m_started       = false;
+	RenderBackend*  m_renderBackend  = nullptr;
+	RenderPipeline* m_renderPipeline3D = nullptr;
+	RenderPipeline* m_renderPipeline2D = nullptr;
+	bool            m_started        = false;
 
-	RID             m_copyShader                      = RID::Invalid;
-	RID             m_defaultWhiteTexture             = RID::Invalid;
-	RID             m_defaultMagentaTexture           = RID::Invalid;
-	RID             m_defaultNormalTexture            = RID::Invalid;
-	RID             m_defaultSGETexture               = RID::Invalid;
-
-	Ref<ShaderResource>   m_defaultUnlit;
-	Ref<ShaderResource>   m_defaultUI;
-	Ref<ShaderResource>   m_defaultLit;
-	Ref<MaterialResource> m_defaultMaterial;
-	Ref<MaterialResource> m_defaultMaterial2D;
-
-	RIDOwner<CanvasItemData>   m_canvasItemOwner;
-	RIDOwner<CanvasLayerData>  m_canvasLayerOwner;
-	RIDOwner<LightData>        m_lightOwner;
-	RIDOwner<MeshData>         m_meshOwner;
-	RIDOwner<VertexBufferData> m_vertexBufferOwner;
-	RIDOwner<IndexBufferData>  m_indexBufferOwner;
-	RIDOwner<TextureData>      m_textureOwner;
-	RIDOwner<MaterialData>     m_materialOwner;
-	RIDOwner<ShaderData>       m_shaderOwner;
-	RIDOwner<ScenarioData>     m_scenarioOwner;
-	RIDOwner<Instance3D>       m_instanceOwner;
-	RIDOwner<ViewportData>     m_viewportOwner;
-	RIDOwner<CameraData>       m_cameraOwner;
-
-	std::map<RID, ObjectID>                              m_materialSources;
-	std::vector<RID>                                     m_transientMaterials;
-	std::unordered_map<std::string, Ref<ShaderResource>> m_builtinShaderResources;
+	RenderStorage m_storage;
+	RenderGraph m_graph;
 };

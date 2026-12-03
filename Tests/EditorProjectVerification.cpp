@@ -578,7 +578,7 @@ void VerifyTextResources(App& app, std::filesystem::path const& project, EditorN
 	Check(rejects("[ming_resource type=\"StandardMaterial3D\" format=1]\n[resource]\nblend_mode = 4294967296\n"), "int overflow is rejected");
 
 	Ref<ShaderMaterial> anonymous = CreateRef<ShaderMaterial>();
-	anonymous->SetShaderResource(app.GetEngine()->m_renderServer->GetDefaultLitShaderResource());
+	anonymous->SetShaderResource(CreateRef<ShaderResource>());
 	Check(!ResourceFormatSaverText::Write(anonymous, text, error), "unsaved resource dependencies are rejected");
 	Write(project / "TextResources" / "cycle.tres", "[ming_resource type=\"StandardMaterial3D\" format=1]\n[ext_resource type=\"StandardMaterial3D\" path=\"res://TextResources/cycle.tres\" id=\"1\"]\n[resource]\n");
 	Check(!ResourceLoader::Load("res://TextResources/cycle.tres").IsValid(), "recursive dependencies fail without recursion overflow");

@@ -9,6 +9,9 @@
 #include "MingEngine/Engine/Render/RenderServer.hpp"
 #include "MingEngine/Engine/Window/WindowSystem.hpp"
 
+#include "MingEngine/Engine/Render/DebugGizmos.hpp"
+#include "MingEngine/Core/Clock.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <thread>
@@ -39,6 +42,7 @@ Engine::Engine(EngineConfig config) : m_config(config)
 	if (config.m_rendererServerConfig.m_isEnable)
 	{
 		m_renderServer = MemNew<RenderServer>(config.m_rendererServerConfig);
+		m_debugGizmos = MemNew<DebugGizmos>();
 	}
 
 	m_textServer = MemNew<TextServer>();
@@ -83,6 +87,9 @@ Engine::~Engine()
 	MemDelete(m_fileSystem);
 	m_fileSystem = nullptr;
 
+	MemDelete(m_debugGizmos);
+	m_debugGizmos = nullptr;
+
 	MemDelete(m_renderServer);
 	m_renderServer = nullptr;
 
@@ -109,6 +116,7 @@ bool Engine::Startup()
 	if (m_renderServer != nullptr)
 	{
 		m_renderServer->Startup();
+		m_debugGizmos->Startup(*m_renderServer);
 	}
 
 	if (m_fileSystem != nullptr)
@@ -204,6 +212,7 @@ void Engine::Shutdown()
 
 	if (m_renderServer != nullptr)
 	{
+		m_debugGizmos->Shutdown();
 		m_renderServer->Shutdown();
 	}
 
@@ -259,6 +268,11 @@ void Engine::BeginFrame()
 void Engine::EndFrame()
 {
 	m_sceneSystem->EndFrame();
+
+	if (m_debugGizmos != nullptr)
+	{
+		m_debugGizmos->EndFrame(static_cast<float>(Clock::GetSystemClock().GetDeltaSeconds()));
+	}
 
 	if (m_networkSystem != nullptr)
 	{
@@ -340,6 +354,7 @@ void Engine::Render() const
 {
 	if (m_renderServer != nullptr)
 	{
+		m_debugGizmos->PrepareRenderData();
 		m_renderServer->Render();
 	}
 }

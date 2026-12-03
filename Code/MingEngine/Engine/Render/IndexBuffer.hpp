@@ -5,7 +5,7 @@ struct ID3D11Buffer;
 
 class IndexBuffer
 {
-	friend class D3D11RenderBackend;
+	friend class RenderBackend;
 
 public:
 	IndexBuffer(ID3D11Device* device, unsigned int size);

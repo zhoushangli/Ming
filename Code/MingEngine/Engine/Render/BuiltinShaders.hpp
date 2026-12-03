@@ -59,6 +59,10 @@ extern std::string_view const GizmosGrid;
 // e.g. std::string_view source = BuiltinShaders::PostProcessCopy
 extern std::string_view const PostProcessCopy;
 
+// Transform opaque geometry and write its depth into the shadow map.
+// e.g. GetBuiltinShaderResource("ShadowCast", BuiltinShaders::ShadowCast)
+extern std::string_view const ShadowCast;
+
 // Store the built-in TransformGizmosArc shader source with all includes expanded.
 // e.g. std::string_view source = BuiltinShaders::TransformGizmosArc
 extern std::string_view const TransformGizmosArc;

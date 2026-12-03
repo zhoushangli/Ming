@@ -13,7 +13,6 @@ enum class RenderRequestPass
 	Skybox,
 	Opaque,
 	Transparent,
-	EditorOverlay,
 	UI,
 	Count
 };
@@ -44,7 +43,7 @@ enum class TextureFilter
 
 enum class TextureRepeat
 {
-	Inherit = 0,
+	Inherit  = 0,
 	Disabled = 1,
 	Enabled
 };
@@ -69,12 +68,12 @@ enum class DepthMode
 
 struct ShaderConfig
 {
-	std::string m_name;
-	std::string m_vertexEntryPoint = "VertexMain";
-	std::string m_fragmentEntryPoint = "FragmentMain";
-	BlendMode m_blendMode = BlendMode::OPAQUE;
-	DepthMode m_depthMode = DepthMode::READ_WRITE_LESS_EQUAL;
-	RasterizerMode m_rasterizerMode = RasterizerMode::SOLID_CULL_BACK;
+	std::string    m_name;
+	std::string    m_vertexEntryPoint   = "VertexMain";
+	std::string    m_fragmentEntryPoint = "FragmentMain";
+	BlendMode      m_blendMode          = BlendMode::OPAQUE;
+	DepthMode      m_depthMode          = DepthMode::READ_WRITE_LESS_EQUAL;
+	RasterizerMode m_rasterizerMode     = RasterizerMode::SOLID_CULL_BACK;
 };
 
 struct RendererServerConfig

@@ -6,6 +6,10 @@
 #include "MingEngine/Engine/Application/Engine.hpp"
 #include "MingEngine/Engine/Render/SpriteSheet.hpp"
 #include "MingEngine/Engine/Render/RenderServer.hpp"
+#include "MingEngine/Engine/Render/RenderBackend.hpp"
+#include "MingEngine/Engine/Render/RenderGraph.hpp"
+#include "MingEngine/Engine/Render/RenderPipeline.hpp"
+#include "MingEngine/Engine/Render/RenderFeature.hpp"
 #include "MingEngine/Engine/Render/BuiltinShaders.hpp"
 #include "MingEngine/Engine/Render/DebugGizmos.hpp"
 #include "MingEngine/Core/IO/ResourceLoader.hpp"
@@ -14,6 +18,8 @@
 #include "MingEngine/Scene/3D/Camera3D.hpp"
 #include "MingEngine/Scene/3D/Light3D.hpp"
 #include "MingEngine/Scene/3D/MeshInstance3D.hpp"
+#include "MingEngine/Scene/Physics/CapsuleCollider3D.hpp"
+#include "MingEngine/Scene/Physics/CylinderZCollider3D.hpp"
 #include "MingEngine/Scene/GUI/Label.hpp"
 #include "MingEngine/Scene/GUI/TextureRect.hpp"
 #include "MingEngine/Core/IO/Image.hpp"
@@ -533,7 +539,19 @@ void VerifyImage(App& app, std::filesystem::path const& directory, bool updated 
 }
 }
 
-void VerifyRenderData(App& app)
+class RenderServerVerification
+{
+public:
+	static void VerifyRenderData(App& app);
+	static void VerifyRenderGraph(App& app);
+	static void VerifyMainLightShadow(App& app);
+	static void VerifyPipelineAndPostProcess(App& app);
+	static void VerifyShutdown(App& app);
+	static void VerifyDebugGizmos(App& app);
+	static void VerifyCanvasBatching(App& app);
+};
+
+void RenderServerVerification::VerifyRenderData(App& app)
 {
     auto* server = app.GetEngine()->m_renderServer;
     auto material = CreateRef<ShaderMaterial>();
@@ -689,7 +707,860 @@ void VerifyCanvasTextureRIDs(App& app)
     std::printf("CANVAS_TEXTURE_RID: PASS sampling, region, tiling, refresh, lifetime and viewport\n");
 }
 
-void VerifyPipelineAndPostProcess(App& app)
+void RenderServerVerification::VerifyCanvasBatching(App& app)
+{
+    auto& server = *app.GetEngine()->m_renderServer;
+    ViewportData data;
+    server.ResizeViewport(&data, IntVec2(64, 64));
+    data.m_clearColor = Color::Blue;
+    RID viewport = server.ViewportCreate();
+    std::vector<RID> layers;
+    std::vector<RID> items;
+    for (int index = 0; index < 2; ++index)
+    {
+        RID layer = server.CanvasLayerCreate();
+        server.CanvasLayerSetViewport(layer, viewport);
+        layers.push_back(layer);
+    }
+    for (int index = 0; index < 3; ++index)
+    {
+        RID item = server.CanvasItemCreate();
+        server.CanvasItemSetViewport(item, viewport);
+        server.CanvasItemSetTextureFilter(item, TextureFilter::Nearest);
+        if (index == 1)
+        {
+            server.CanvasItemSetParent(item, items[0]);
+        }
+        else
+        {
+            server.CanvasLayerAddChild(layers[index == 0 ? 0 : 1], item);
+        }
+        items.push_back(item);
+    }
+    auto clear = [&]()
+    {
+        for (RID item : items)
+        {
+            server.CanvasItemClear(item);
+        }
+    };
+    auto draw = [&](size_t expectedDraws)
+    {
+        server.PrepareViewportData(&data);
+        RenderServer::CanvasBatch batch;
+        for (RID layer : layers)
+        {
+            server.PrepareCanvasLayerRequests(layer, viewport, &data, batch);
+        }
+        server.FlushCanvasBatch(&data, batch);
+        Check(data.m_renderRequests[static_cast<size_t>(RenderRequestPass::UI)].size() == expectedDraws,
+            "Canvas batching preserves expected request boundaries");
+        uint64_t before = server.m_renderBackend->GetDrawCallCount();
+        server.RenderViewport(&data);
+        Check(server.m_renderBackend->GetDrawCallCount() - before == expectedDraws,
+            "Canvas requests produce the expected number of actual backend Draw calls");
+    };
+    auto pixel = [&](int x, int y = 32)
+    {
+        return ReadPixel(server, data.m_viewportOutputTexture, x, y);
+    };
+    AABB2 full(Vector2::Zero, Vector2(64, 64));
+    Rect2 fullRect{Vector2::Zero, Vector2(64, 64)};
+    for (int index = 0; index < 1000; ++index)
+    {
+        server.CanvasItemAddRect(items[0], full, index % 2 == 0 ? Color::Red : Color::Green);
+    }
+    draw(1);
+    Check(pixel(32).g > 0.95f, "1000 overlapping rectangles retain submission order in one Draw");
+    clear();
+    server.CanvasItemAddRect(items[0], AABB2(Vector2(32, 0), Vector2(64, 64)), Color::Red);
+    draw(1);
+    Check(pixel(16).b > 0.95f && pixel(48).r > 0.95f, "shrinking a reused batch draws no stale vertices");
+    clear();
+    draw(0);
+    Check(pixel(48).b > 0.95f, "cleared commands draw no retained batch contents");
+
+    server.CanvasItemAddRect(items[0], full, Color::Red);
+    server.CanvasItemAddRect(items[1], AABB2(Vector2(24, 0), Vector2(64, 64)), Color::Green);
+    server.CanvasItemAddRect(items[2], AABB2(Vector2(48, 0), Vector2(64, 64)), Color::White);
+    draw(1);
+    Check(pixel(8).r > 0.95f && pixel(32).g > 0.95f && pixel(56).r > 0.95f && pixel(56).g > 0.95f,
+        "default material rectangles batch across parent, child and CanvasLayers with independent positions and colors");
+    auto tint = CreateRef<StandardMaterial2D>();
+    tint->SetTint(Color::Red);
+    server.CanvasItemSetMaterial(items[2], tint);
+    draw(2);
+    Check(pixel(56).r > 0.95f && pixel(56).g < 0.05f, "material changes split batches and bind their own tint");
+    server.CanvasItemSetMaterial(items[2], Ref<MaterialResource>{});
+    server.CanvasItemSetVisible(items[0], false);
+    draw(1);
+    Check(pixel(8).b > 0.95f && pixel(56).r > 0.95f, "hidden parent removes its subtree without hiding later layers");
+    server.CanvasItemSetVisible(items[0], true);
+    clear();
+
+    auto makeTexture = [](IntVec2 size, std::vector<uint8_t> const& bytes)
+    {
+        auto image = CreateRef<Image>();
+        Check(image->LoadFromRGBA8(size, bytes), "Canvas batch fixture image");
+        auto texture = CreateRef<TextureResource>();
+        texture->m_image = image;
+        Check(texture->InitGPUResources(), "Canvas batch fixture upload");
+        return texture;
+    };
+    auto xTexture = makeTexture(IntVec2(2, 1), {255, 0, 0, 255, 0, 255, 0, 255});
+    auto yTexture = makeTexture(IntVec2(1, 1), {0, 0, 255, 255});
+    RID x = xTexture->GetTextureRID();
+    RID y = yTexture->GetTextureRID();
+    for (int index = 0; index < 4; ++index)
+    {
+        server.CanvasItemAddTextureRect(items[0], index == 2 ? y : x,
+            Rect2{Vector2(index * 16.f, 0), Vector2(16, 64)});
+    }
+    draw(3);
+    Check(pixel(2).r > 0.95f && pixel(14).g > 0.95f && pixel(20).r > 0.95f
+        && pixel(40).b > 0.95f && pixel(62).g > 0.95f,
+        "X X Y X creates three draws and every rectangle retains its own zero-to-one UVs");
+    clear();
+    server.CanvasItemAddTextureRect(items[0], x, fullRect);
+    server.CanvasItemAddTextureRect(items[1], x, Rect2{Vector2(32, 0), Vector2(32, 64)});
+    draw(1);
+    server.CanvasItemSetTextureFilter(items[1], TextureFilter::Linear);
+    draw(2);
+    server.CanvasItemSetTextureRepeat(items[1], TextureRepeat::Enabled);
+    draw(2);
+    server.CanvasItemSetTextureFilter(items[1], TextureFilter::Nearest);
+    server.CanvasItemSetTextureRepeat(items[1], TextureRepeat::Disabled);
+    draw(1);
+    clear();
+
+    server.CanvasItemAddTextureRectRegion(items[0], x, Rect2{Vector2::Zero, Vector2(32, 64)},
+        Rect2{Vector2(1, 0), Vector2(1, 1)}, Color::White);
+    server.CanvasItemAddTextureRect(items[0], x, Rect2{Vector2(64, 0), Vector2(-32, 64)});
+    draw(1);
+    Check(pixel(8).g > 0.95f && pixel(36).g > 0.95f && pixel(60).r > 0.95f,
+        "region and flipped rectangle UVs survive merging");
+    clear();
+    server.CanvasItemSetClip(items[0], true, Vector2(32, 64));
+    server.CanvasItemAddTextureRect(items[0], x, fullRect);
+    draw(1);
+    Check(pixel(24).r > 0.95f && pixel(48).b > 0.95f, "CPU clipping preserves interpolated texture coordinates");
+    server.CanvasItemSetClip(items[0], false, Vector2::Zero);
+    server.CanvasItemSetChildrenClip(items[0], true, Vector2(32, 64));
+    clear();
+    server.CanvasItemAddRect(items[1], full, Color::Green);
+    server.CanvasItemAddRect(items[2], AABB2(Vector2(48, 0), Vector2(64, 64)), Color::Red);
+    draw(1);
+    Check(pixel(16).g > 0.95f && pixel(40).b > 0.95f && pixel(56).r > 0.95f,
+        "different CPU clip regions can share a batch without clipping later layers");
+    server.CanvasItemSetChildrenClip(items[0], false, Vector2::Zero);
+    clear();
+
+    server.CanvasItemAddTextureRect(items[0], x, fullRect);
+    server.CanvasItemAddTriangles(items[0], {
+        Vertex(Vector3(0, 0, 0), Color::Green), Vertex(Vector3(64, 0, 0), Color::Green),
+        Vertex(Vector3(0, 64, 0), Color::Green)});
+    server.CanvasItemAddRect(items[0], AABB2(Vector2(48, 0), Vector2(64, 64)), Color::Red);
+    draw(3);
+    Check(pixel(8, 8).g > 0.95f && pixel(8, 8).r < 0.05f && pixel(56).r > 0.95f,
+        "triangles break rectangle batches and bind white instead of the previous image");
+    clear();
+    server.CanvasItemAddRect(items[0], full, Color::Red);
+    server.CanvasItemAddRect(items[0], full, Color(0, 1, 0, 0.5f));
+    draw(1);
+    Check(std::abs(pixel(32).r - 0.5f) < 0.02f && std::abs(pixel(32).g - 0.5f) < 0.02f,
+        "alpha overlap order is preserved within a batch");
+
+    RenderRequest invalid = data.m_renderRequests[static_cast<size_t>(RenderRequestPass::UI)][0];
+    RenderGraph graph;
+    auto& pass = graph.AddRasterPass("CanvasInvalidBinding");
+    pass.SetColorAttachment(0, data.m_viewportOutputTexture);
+    invalid.m_canvas->m_samplerMode = static_cast<SamplerMode>(-1);
+    Check(!server.ExecuteRenderRequest(&invalid, &pass, RID::Invalid), "invalid Canvas sampler is rejected");
+    invalid.m_canvas = CanvasDrawData{data.m_viewportOutputTexture, SamplerMode::POINT_CLAMP};
+    Check(!server.ExecuteRenderRequest(&invalid, &pass, RID::Invalid), "Canvas cannot sample its output attachment");
+    invalid.m_canvas = CanvasDrawData{x, SamplerMode::POINT_CLAMP};
+    xTexture = nullptr;
+    Check(!server.ExecuteRenderRequest(&invalid, &pass, RID::Invalid), "stale Canvas texture in a recorded request is rejected");
+
+    for (RID item : items)
+    {
+        server.CanvasItemFree(item);
+    }
+    for (RID layer : layers)
+    {
+        server.CanvasLayerFree(layer);
+    }
+    server.ViewportFree(viewport);
+    server.DestroyViewportResources(&data);
+    Check(data.m_render2D.m_batchBuffers.empty(), "viewport resource destruction releases batch buffers");
+    std::printf("CANVAS_BATCH: PASS 1000 rectangles -> 1 actual Draw; boundaries, UVs, clipping, lifetime and reuse\n");
+}
+
+void RenderServerVerification::VerifyMainLightShadow(App& app)
+{
+    auto& server = *app.GetEngine()->m_renderServer;
+    ViewportData viewport;
+    server.ResizeViewport(&viewport, IntVec2(64, 32));
+    RID shadowMap = viewport.m_render3D.m_mainLightShadowMap;
+    Check(server.GetTextureData(shadowMap)->m_dimensions == IntVec2(1024, 1024),
+        "viewport owns a square shadow map independent of output size");
+    server.ResizeViewport(&viewport, IntVec2(80, 40));
+    Check(viewport.m_render3D.m_mainLightShadowMap == shadowMap
+        && server.GetTextureData(shadowMap)->m_dimensions == IntVec2(1024, 1024),
+        "viewport resize preserves the fixed shadow map");
+    server.ResizeViewport(&viewport, IntVec2(64, 32));
+
+    auto shadowShader = server.GetBuiltinShaderResource("ShadowCast", BuiltinShaders::ShadowCast);
+    Check(shadowShader.IsValid(), "built-in shadow shader compiles");
+    ShaderConfig config;
+    config.m_depthMode = DepthMode::DISABLED;
+    config.m_rasterizerMode = RasterizerMode::SOLID_CULL_NONE;
+    auto copy = server.GetBuiltinShaderResource("ShadowDepthCopy", BuiltinShaders::PostProcessCopy, config);
+    auto ordinary = server.GetBuiltinShaderResource("ShadowOrdinary", BuiltinShaders::DefaultUnlit, config);
+    MaterialData material;
+    material.m_shader = ordinary->GetShaderRID();
+    material.m_tint = Color::Green;
+    RID materialRID = server.MaterialCreateTransient(material);
+    Vertex vertices[] = {
+        Vertex(Vector3(0, 0, 0), Color::White), Vertex(Vector3(10, 0, 0), Color::White), Vertex(Vector3(10, 10, 0), Color::White),
+        Vertex(Vector3(0, 0, 0), Color::White), Vertex(Vector3(10, 10, 0), Color::White), Vertex(Vector3(0, 10, 0), Color::White),
+        Vertex(Vector3(0, 0, 0), Color::White), Vertex(Vector3(10, 10, 0), Color::White), Vertex(Vector3(10, 0, 0), Color::White),
+        Vertex(Vector3(0, 0, 0), Color::White), Vertex(Vector3(0, 10, 0), Color::White), Vertex(Vector3(10, 10, 0), Color::White),
+    };
+    VertexBuffer* buffer = server.CreateVertexBuffer(vertices, sizeof(vertices), sizeof(Vertex));
+    RenderRequest request;
+    request.m_vertexBuffer = buffer;
+    request.m_modelToWorld = Matrix4x4::MakeTranslation3D(Vector3(2, 2, 25));
+    request.m_canvas = CanvasDrawData{RID::Invalid, static_cast<SamplerMode>(-1)};
+    ViewportData::RenderRequestArray requests;
+    requests[static_cast<size_t>(RenderRequestPass::Opaque)] = {request};
+    RenderFrameData frame;
+    frame.m_renderRequests = &requests;
+    frame.m_mainLightShadowMap = shadowMap;
+    frame.m_shadowCastShader = shadowShader->GetShaderRID();
+    MainLightShadowCastPass shadowPass;
+    RenderGraph graph;
+    shadowPass.Record(&graph, &frame);
+    Check(server.ExecuteRenderGraph(&graph), "no main light records no shadow work");
+    frame.m_hasMainLight = true;
+    shadowPass.Record(&graph, &frame);
+    requests = {};
+    frame = {};
+    auto& sample = graph.AddFullscreenPass("SampleShadowDepth");
+    sample.SetColorAttachment(0, viewport.m_viewportOutputTexture);
+    sample.DrawFullscreen(copy->GetShaderRID(), {{0, shadowMap}});
+
+    CameraData camera;
+    camera.m_mode = CameraMode::Orthographic;
+    camera.m_size = 40.f;
+    camera.m_nearZ = 0.f;
+    camera.m_farZ = 100.f;
+    auto& normal = graph.AddRasterPass("OrdinaryAfterShadow");
+    normal.SetProjection(Projection(camera, 1.f));
+    normal.SetColorAttachment(0, viewport.m_render3D.m_sceneColorTexture, Color::Blue);
+    request.m_material = materialRID;
+    request.m_canvas.reset();
+    normal.DrawRequests({request});
+    Check(server.ExecuteRenderGraph(&graph), "shadow override draws without a material or valid material bindings");
+    float expectedDepth = (25.f - 0.1f) / (100.f - 0.1f);
+    Check(std::abs(ReadPixel(server, viewport.m_viewportOutputTexture, 16, 24).r - expectedDepth) < 0.01f
+        && ReadPixel(server, viewport.m_viewportOutputTexture, 48, 8).r > 0.99f,
+        "depth-only pass writes model-transformed geometry and preserves clear depth outside it");
+    Check(ReadPixel(server, viewport.m_render3D.m_sceneColorTexture, 8, 28).g > 0.95f
+        && ReadPixel(server, viewport.m_render3D.m_sceneColorTexture, 24, 20).b > 0.95f,
+        "ordinary draws restore material, projection and the smaller target viewport");
+
+    RID cameraRID = server.CameraCreate();
+    server.CameraSetOrthographic(cameraRID, 40.f, 0.f, 100.f);
+    viewport.m_render3D.m_camera = cameraRID;
+    Instance3D lightInstance;
+    LightData light;
+    light.m_type = LightType::Directional;
+    viewport.m_render3D.m_directionalLight = {&lightInstance, &light};
+    viewport.m_renderRequests[static_cast<size_t>(RenderRequestPass::Opaque)] = {request};
+    server.RenderViewport(&viewport);
+    Check(ReadPixel(server, viewport.m_viewportOutputTexture, 4, 28).g > 0.95f,
+        "viewport shadow recording preserves the subsequent scene rendering");
+    graph.Reset();
+    auto& integratedSample = graph.AddFullscreenPass("IntegratedShadowDepth");
+    integratedSample.SetColorAttachment(0, viewport.m_viewportOutputTexture);
+    integratedSample.DrawFullscreen(copy->GetShaderRID(), {{0, shadowMap}});
+    Check(server.ExecuteRenderGraph(&graph)
+        && std::abs(ReadPixel(server, viewport.m_viewportOutputTexture, 16, 24).r - expectedDepth) < 0.01f,
+        "viewport frame preparation supplies the main light, shadow target and built-in shader");
+    server.CameraFree(cameraRID);
+
+    graph.Reset();
+    auto released = server.GetBuiltinShaderResource("ReleasedShadow", BuiltinShaders::ShadowCast);
+    RID releasedRID = released->GetShaderRID();
+    server.ShaderFree(releasedRID);
+    auto& invalid = graph.AddRasterPass("InvalidShadowOverride");
+    invalid.SetProjection(Projection(camera, 1.f));
+    invalid.SetDepthAttachment(shadowMap);
+    invalid.DrawRequests({request}, releasedRID);
+    Check(!server.ExecuteRenderGraph(&graph), "released shader override fails without falling back to material");
+    graph.Reset();
+    server.DestroyViewportResources(&viewport);
+    Check(!viewport.m_render3D.m_mainLightShadowMap.IsValid() && server.GetTextureData(shadowMap) == nullptr,
+        "viewport destruction releases its shadow map");
+    server.MaterialFree(materialRID);
+    delete buffer;
+}
+
+void RenderServerVerification::VerifyRenderGraph(App& app)
+{
+    auto& server = *app.GetEngine()->m_renderServer;
+    RID viewport = server.ViewportCreate();
+    server.ViewportSetResolution(viewport, IntVec2(64, 64));
+    server.ViewportSetActive(viewport, true);
+    server.ViewportSetClearColor(viewport, Color::Blue);
+    server.Render();
+    server.ViewportSetActive(viewport, false);
+    RID outputRID = server.ViewportGetTexture(viewport);
+
+    ShaderConfig config;
+    config.m_depthMode = DepthMode::DISABLED;
+    config.m_rasterizerMode = RasterizerMode::SOLID_CULL_NONE;
+    auto copy = server.GetBuiltinShaderResource("GraphCopy", BuiltinShaders::PostProcessCopy, config);
+    uint8_t redBytes[] = {255, 0, 0, 255};
+    uint8_t greenBytes[] = {0, 255, 0, 255};
+    RID red = server.CreateGPUTexture("GraphRed", IntVec2(1, 1), 4, redBytes);
+    RID green = server.CreateGPUTexture("GraphGreen", IntVec2(1, 1), 4, greenBytes);
+    RenderGraph graph;
+    auto addCopy = [&](RID texture) -> RenderGraph::RasterPass&
+    {
+        auto& pass = graph.AddFullscreenPass("GraphCopy");
+        pass.SetColorAttachment(0, outputRID);
+        pass.DrawFullscreen(copy->GetShaderRID(), {{0, texture}});
+        return pass;
+    };
+
+    // 1) Recording owns values, preserves ordering and leaves registered resources alive.
+    for (int frame = 0; frame < 3; ++frame)
+    {
+        graph.Reset();
+        addCopy(frame % 2 == 0 ? red : green);
+        addCopy(frame % 2 == 0 ? green : red);
+        Check(server.ExecuteRenderGraph(&graph), "server executes recorded passes in order");
+        Color pixel = ReadPixel(server, outputRID, 20, 20);
+        Check(frame % 2 == 0 ? pixel.g > 0.95f : pixel.r > 0.95f, "pass order determines the final pixel");
+    }
+    graph.Reset();
+    std::vector<MaterialTextureBinding> inputs{{0, red}};
+    auto& recorded = graph.AddFullscreenPass("CopiedInputs");
+    recorded.SetColorAttachment(0, outputRID);
+    recorded.DrawFullscreen(copy->GetShaderRID(), inputs);
+    inputs[0].m_texture = RID::Invalid;
+    Check(ReadPixel(server, outputRID, 20, 20).g > 0.95f, "recording does not execute draws");
+    Check(server.ExecuteRenderGraph(&graph), "recording copies input bindings");
+    Check(ReadPixel(server, outputRID, 20, 20).r > 0.95f, "copied bindings render correctly");
+    server.EndFrame();
+    server.BeginFrame();
+    Check(server.ExecuteRenderGraph(&graph), "live RID resources remain usable across frame boundaries");
+    Check(server.GetTextureData(red) != nullptr, "graph execution preserves resource ownership");
+
+    // 2) Projections and request groups retain their values independently of viewport overrides.
+    auto shader = server.GetBuiltinShaderResource("GraphRequests", BuiltinShaders::DefaultUnlit, config);
+    MaterialData requestMaterial;
+    requestMaterial.m_shader = shader->GetShaderRID();
+    requestMaterial.m_tint = Color::Green;
+    RID greenMaterial = server.MaterialCreateTransient(requestMaterial);
+    requestMaterial.m_tint = Color::Red;
+    RID redMaterial = server.MaterialCreateTransient(requestMaterial);
+	Vertex vertices[] = {
+		Vertex(Vector3(0.f, 0.f, 0.f), Color::White),
+		Vertex(Vector3(64.f, 0.f, 0.f), Color::White),
+		Vertex(Vector3(64.f, 64.f, 0.f), Color::White),
+		Vertex(Vector3(0.f, 0.f, 0.f), Color::White),
+		Vertex(Vector3(64.f, 64.f, 0.f), Color::White),
+		Vertex(Vector3(0.f, 64.f, 0.f), Color::White),
+	};
+	VertexBuffer* buffer = server.CreateVertexBuffer(vertices, sizeof(vertices), sizeof(Vertex));
+	CameraData camera;
+	camera.m_mode = CameraMode::Orthographic;
+	camera.m_size = 64.f;
+	camera.m_nearZ = 0.f;
+	camera.m_farZ = 1.f;
+    Projection projection(camera, 1.f, true);
+    graph.Reset();
+    graph.SetProjection(projection);
+    auto& objects = graph.AddRasterPass("DefaultView");
+    objects.SetColorAttachment(0, outputRID, Color::Blue);
+    camera.m_size = 128.f;
+    graph.SetProjection(Projection(camera, 1.f, true));
+    camera.m_size = 64.f;
+    RenderRequest request;
+    request.m_vertexBuffer = buffer;
+    request.m_material = redMaterial;
+    std::vector<RenderRequest> requests{request};
+    objects.DrawRequests(requests);
+    requests[0].m_material = greenMaterial;
+    objects.DrawRequests(requests);
+    requests.clear();
+    Check(server.ExecuteRenderGraph(&graph), "projection and request groups are copied");
+    Check(ReadPixel(server, outputRID, 20, 20).g > 0.95f
+        && ReadPixel(server, outputRID, 44, 44).g > 0.95f, "request groups and the original projection retain their values");
+    for (int order = 0; order < 2; ++order)
+    {
+        graph.Reset();
+        graph.SetProjection(projection);
+        auto& mixed = graph.AddRasterPass("MixedCommands");
+        mixed.SetColorAttachment(0, outputRID, Color::Blue);
+        request.m_material = redMaterial;
+        if (order == 0)
+        {
+            mixed.DrawRequests({request});
+            mixed.DrawFullscreen(copy->GetShaderRID(), {{0, green}});
+        }
+        else
+        {
+            mixed.DrawFullscreen(copy->GetShaderRID(), {{0, red}});
+            request.m_material = greenMaterial;
+            mixed.DrawRequests({request});
+        }
+        Check(server.ExecuteRenderGraph(&graph), "both command kinds execute in a single pass");
+        Check(ReadPixel(server, outputRID, 20, 20).g > 0.95f, "mixed commands retain their recording order");
+        if (order == 0)
+        {
+            mixed.DrawFullscreen(RID::Invalid, {{0, green}});
+            mixed.DrawRequests({request});
+        }
+        else
+        {
+            request.m_material = RID::Invalid;
+            mixed.DrawRequests({request});
+            mixed.DrawFullscreen(copy->GetShaderRID(), {{0, red}});
+        }
+        Check(!server.ExecuteRenderGraph(&graph), "mixed commands report an invalid draw");
+        Check(ReadPixel(server, outputRID, 20, 20).r > 0.95f, "the last mixed command determines the pixel");
+    }
+    request.m_material = redMaterial;
+    graph.Reset();
+    graph.SetProjection(projection);
+    auto& custom = graph.AddRasterPass("CustomViewport");
+    custom.SetViewport(IntVec2(32, 64));
+    custom.SetColorAttachment(0, outputRID, Color::Blue);
+    requests = {request, request};
+    requests[0].m_material = RID::Invalid;
+    custom.DrawRequests(requests);
+    Check(!server.ExecuteRenderGraph(&graph), "invalid material fails only its request");
+    Check(ReadPixel(server, outputRID, 20, 20).r > 0.95f
+        && ReadPixel(server, outputRID, 44, 20).b > 0.95f, "copied custom viewport limits the later valid draw");
+    auto& restoredViewport = graph.AddRasterPass("DefaultViewportAfterOverride");
+    restoredViewport.SetColorAttachment(0, outputRID);
+    request.m_material = greenMaterial;
+    restoredViewport.DrawRequests({request});
+    Check(!server.ExecuteRenderGraph(&graph), "later passes recover after a request failure");
+    Check(ReadPixel(server, outputRID, 60, 44).g > 0.95f, "ordinary raster passes restore the full target after a custom viewport");
+    request.m_material = redMaterial;
+
+    graph.Reset();
+    ViewportData::RenderRequestArray firstRequests;
+    firstRequests[static_cast<size_t>(RenderRequestPass::UI)] = {request};
+    RenderFrameData firstFrame;
+    firstFrame.m_output = outputRID;
+    firstFrame.m_renderRequests = &firstRequests;
+    RenderPipeline firstPipeline;
+    firstPipeline.AddFeature(MemNew<UIRenderFeature>());
+    firstPipeline.Record(&graph, &firstFrame, projection);
+    ViewportData::RenderRequestArray secondRequests;
+    request.m_material = greenMaterial;
+    secondRequests[static_cast<size_t>(RenderRequestPass::UI)] = {request};
+    RenderFrameData secondFrame;
+    secondFrame.m_output = outputRID;
+    secondFrame.m_renderRequests = &secondRequests;
+    RenderPipeline secondPipeline;
+    secondPipeline.AddFeature(MemNew<UIRenderFeature>());
+    camera.m_size = 128.f;
+    secondPipeline.Record(&graph, &secondFrame, Projection(camera, 1.f, true));
+    camera.m_size = 64.f;
+    firstRequests = {};
+    secondRequests = {};
+    firstFrame = {};
+    secondFrame = {};
+    Check(server.ExecuteRenderGraph(&graph), "independent pipelines append records without retaining frame data");
+    Check(ReadPixel(server, outputRID, 20, 20).g > 0.95f
+        && ReadPixel(server, outputRID, 44, 44).r > 0.95f, "pipeline records preserve their own projections and execute in order");
+    request.m_material = redMaterial;
+    graph.Reset();
+    auto& noView = graph.AddRasterPass("NoView");
+    noView.SetColorAttachment(0, outputRID);
+    noView.SetViewport(IntVec2(64, 64));
+    noView.DrawRequests({request});
+    Check(!server.ExecuteRenderGraph(&graph), "reset does not inherit the previous projection");
+    Microsoft::WRL::ComPtr<ID3D11Device> device;
+    server.GetTextureData(outputRID)->m_texture->GetDevice(&device);
+    auto depthData = std::make_unique<TextureData>();
+    depthData->m_dimensions = IntVec2(64, 64);
+    D3D11_TEXTURE2D_DESC depthDescription = {};
+    depthDescription.Width = 64;
+    depthDescription.Height = 64;
+    depthDescription.MipLevels = 1;
+    depthDescription.ArraySize = 1;
+    depthDescription.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
+    depthDescription.SampleDesc.Count = 1;
+    depthDescription.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+    Check(SUCCEEDED(device->CreateTexture2D(&depthDescription, nullptr, &depthData->m_texture))
+        && SUCCEEDED(device->CreateDepthStencilView(depthData->m_texture, nullptr, &depthData->m_depthStencilView)),
+        "create depth attachment fixture");
+    RID depthRID = server.TextureRegister(depthData.release());
+    config.m_depthMode = DepthMode::READ_WRITE_LESS_EQUAL;
+    auto depthShader = server.GetBuiltinShaderResource("GraphDepthRequests", BuiltinShaders::DefaultUnlit, config);
+    auto depthCopy = server.GetBuiltinShaderResource("GraphDepthCopy", BuiltinShaders::PostProcessCopy, config);
+    requestMaterial.m_shader = depthShader->GetShaderRID();
+    requestMaterial.m_tint = Color::Red;
+    RID nearMaterial = server.MaterialCreateTransient(requestMaterial);
+    requestMaterial.m_tint = Color::Green;
+    RID farMaterial = server.MaterialCreateTransient(requestMaterial);
+    RenderRequest nearRequest = request;
+    nearRequest.m_material = nearMaterial;
+    nearRequest.m_modelToWorld = Matrix4x4::MakeTranslation3D(Vector3(0, 0, 0.25f));
+    RenderRequest farRequest = request;
+    farRequest.m_material = farMaterial;
+    farRequest.m_modelToWorld = Matrix4x4::MakeTranslation3D(Vector3(0, 0, 0.75f));
+    for (int mode = 0; mode < 3; ++mode)
+    {
+        graph.Reset();
+        auto& clear = graph.AddFullscreenPass("ClearDepthFixture");
+        clear.SetColorAttachment(0, outputRID, Color::Blue);
+        clear.SetDepthAttachment(depthRID, true);
+        graph.SetProjection(projection);
+        auto& nearPass = mode == 2 ? graph.AddFullscreenPass("ReadOnlyFullscreen")
+            : graph.AddRasterPass("NearDepth");
+        nearPass.SetColorAttachment(0, outputRID);
+        nearPass.SetDepthAttachment(depthRID, false, mode != 0);
+        if (mode == 2)
+        {
+            nearPass.DrawFullscreen(depthCopy->GetShaderRID(), {{0, red}});
+        }
+        else
+        {
+            nearPass.DrawRequests({nearRequest});
+        }
+        auto& farPass = graph.AddRasterPass("FarDepth");
+        farPass.SetColorAttachment(0, outputRID);
+        farPass.SetDepthAttachment(depthRID);
+        farPass.DrawRequests({farRequest});
+        Check(server.ExecuteRenderGraph(&graph), "depth clear and access declarations execute");
+        Color depthPixel = ReadPixel(server, outputRID, 20, 20);
+        Check(mode == 0 ? depthPixel.r > 0.95f : depthPixel.g > 0.95f,
+            "read-only attachments suppress depth writes for both object and fullscreen draws");
+    }
+    graph.Reset();
+    server.TextureFree(depthRID);
+    config.m_depthMode = DepthMode::DISABLED;
+    delete buffer;
+
+    // 3) Failed draws and passes cannot reuse stale bindings, and later valid work recovers.
+    auto& failures = addCopy(red);
+    failures.DrawFullscreen(copy->GetShaderRID(), {{0, outputRID}});
+    failures.DrawFullscreen(RID::Invalid, {{0, green}});
+    failures.DrawFullscreen(copy->GetShaderRID(), {{0, green}});
+    failures.DrawFullscreen(copy->GetShaderRID(), {{0, RID::Invalid}});
+    failures.DrawFullscreen(copy->GetShaderRID(), {{PostProcessTextureSlot::MaxSamplerSlots, red}});
+    failures.DrawFullscreen(copy->GetShaderRID(), {{0, red, SamplerMode::COUNT}});
+    failures.DrawFullscreen(copy->GetShaderRID(), {{0, red, static_cast<SamplerMode>(-1)}});
+    Check(!server.ExecuteRenderGraph(&graph), "invalid shader, texture, slot, sampler and input/output conflict fail locally");
+    Check(ReadPixel(server, outputRID, 20, 20).g > 0.95f, "failed draws never reuse previous bindings");
+    graph.Reset();
+    auto& invalidTarget = graph.AddFullscreenPass("InvalidTarget");
+    invalidTarget.SetColorAttachment(0, RID::Invalid);
+    invalidTarget.DrawFullscreen(copy->GetShaderRID(), {{0, red}});
+    addCopy(red).SetViewport(IntVec2(0, 64));
+    addCopy(red).SetViewport(IntVec2(64, 64), IntVec2(1, 0));
+    addCopy(green);
+    Check(!server.ExecuteRenderGraph(&graph), "invalid output and viewport bounds skip their passes");
+    Check(ReadPixel(server, outputRID, 20, 20).g > 0.95f, "later valid pass executes after skipped passes");
+
+    // 4) Pass references survive additions, and fullscreen coverage follows each output size.
+    RID smallTarget = server.CreateRenderTargetTexture("GraphSmall", IntVec2(32, 16));
+    graph.Reset();
+    auto& first = addCopy(red);
+    auto& smallPass = graph.AddFullscreenPass("SmallOutput");
+    smallPass.SetColorAttachment(0, smallTarget);
+    smallPass.DrawFullscreen(copy->GetShaderRID(), {{0, red}});
+    first.DrawFullscreen(copy->GetShaderRID(), {{0, green}});
+    Check(server.ExecuteRenderGraph(&graph), "adding passes preserves references and derives independent target sizes");
+    Check(ReadPixel(server, outputRID, 63, 63).g > 0.95f
+        && ReadPixel(server, smallTarget, 31, 15).r > 0.95f, "each fullscreen draw covers its own output");
+    graph.Reset();
+    auto& mismatch = addCopy(red);
+    mismatch.SetColorAttachment(1, smallTarget);
+    Check(!server.ExecuteRenderGraph(&graph), "mismatched attachment dimensions are rejected");
+    server.TextureFree(smallTarget);
+    graph.Reset();
+    addCopy(red);
+    server.TextureFree(red);
+    Check(!server.ExecuteRenderGraph(&graph), "released input RID is rejected at execution");
+    Check(ReadPixel(server, outputRID, 20, 20).g > 0.95f, "released input does not reuse previous bindings");
+    graph.Reset();
+    addCopy(green);
+    server.ViewportFree(viewport);
+    Check(!server.ExecuteRenderGraph(&graph), "released output RID skips its pass");
+    graph.Reset();
+    Check(server.ExecuteRenderGraph(&graph), "reset releases records and empty graph succeeds");
+    Check(!server.ExecuteRenderGraph(nullptr), "null graph fails safely");
+
+    // 5) Pipeline lifetime no longer owns the server's default resources.
+    RID defaultShader = server.GetDefaultUnlitShaderResource()->GetShaderRID();
+    {
+        RenderPipeline pipeline;
+    }
+    Check(server.GetShaderData(defaultShader) != nullptr && server.GetDefaultMaterialResource().IsValid(),
+        "pipeline destruction preserves default shader and material");
+    Check(server.GetBuiltinShaderResource("GraphCopy", BuiltinShaders::PostProcessCopy, config).Get() == copy.Get(),
+        "server storage reuses the builtin shader cache");
+    server.TextureFree(green);
+    std::printf("RENDER_GRAPH: PASS copied projections and requests, attachments, ordering, RID lifetime and local recovery\n");
+}
+
+void RenderServerVerification::VerifyDebugGizmos(App& app)
+{
+    auto& server = *app.GetEngine()->m_renderServer;
+    auto& debug = *app.GetEngine()->m_debugGizmos;
+    debug.Clear();
+    RID viewport = server.ViewportCreate();
+    RID otherViewport = server.ViewportCreate();
+    RID scenario = server.ScenarioCreate();
+    RID otherScenario = server.ScenarioCreate();
+    RID camera = server.CameraCreate();
+    server.CameraSetOrthographic(camera, 2.f, 0.f, 1.f);
+    for (RID target : {viewport, otherViewport})
+    {
+        server.ViewportSetResolution(target, IntVec2(64, 64));
+        server.ViewportSetActive(target, true);
+        server.ViewportSetCamera(target, camera);
+        server.ViewportSetClearColor(target, Color::Blue);
+    }
+
+    server.ViewportSetScenario(viewport, scenario);
+    server.ViewportSetScenario(otherViewport, otherScenario);
+    auto draw = [&]()
+    {
+        debug.PrepareRenderData();
+        server.Render();
+        return ReadPixel(server, server.ViewportGetTexture(viewport), 32, 32);
+    };
+    auto countColor = [&](RID target, int minY, int maxY, bool green)
+    {
+        using Microsoft::WRL::ComPtr;
+        ComPtr<ID3D11Resource> resource;
+        server.GetTextureData(server.ViewportGetTexture(target))->GetShaderResourceView()->GetResource(&resource);
+        ComPtr<ID3D11Texture2D> source;
+        Check(SUCCEEDED(resource.As(&source)), "debug readback texture");
+        D3D11_TEXTURE2D_DESC desc;
+        source->GetDesc(&desc);
+        desc.Usage = D3D11_USAGE_STAGING;
+        desc.BindFlags = 0;
+        desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        ComPtr<ID3D11Device> device;
+        source->GetDevice(&device);
+        ComPtr<ID3D11DeviceContext> context;
+        device->GetImmediateContext(&context);
+        ComPtr<ID3D11Texture2D> staging;
+        Check(SUCCEEDED(device->CreateTexture2D(&desc, nullptr, &staging)), "debug staging texture");
+        context->CopyResource(staging.Get(), source.Get());
+        D3D11_MAPPED_SUBRESOURCE mapped;
+        Check(SUCCEEDED(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped)), "debug map pixels");
+        int count = 0;
+        for (int y = minY; y < maxY; ++y)
+        {
+            auto* row = static_cast<unsigned char*>(mapped.pData) + mapped.RowPitch * y;
+            for (int x = 0; x < 64; ++x)
+            {
+                if (row[x * 4 + (green ? 1 : 0)] > 180)
+                {
+                    ++count;
+                }
+            }
+        }
+
+        context->Unmap(staging.Get(), 0);
+        return count;
+    };
+    AABB3 const bounds(Vector3(0.25f, 0.25f, 0.5f), Vector3(1.75f, 1.75f, 0.6f));
+    debug.AddWorldAABB(scenario, bounds, -1.f, Color::Green, Color::Green, DebugRenderMode::ALWAYS);
+    Check(draw().g > 0.95f, "debug geometry enters the ordinary scenario draw path");
+    Check(ReadPixel(server, server.ViewportGetTexture(otherViewport), 32, 32).b > 0.95f,
+        "debug geometry stays in its target scenario");
+    server.ViewportSetScenario(otherViewport, scenario);
+    draw();
+    Check(ReadPixel(server, server.ViewportGetTexture(otherViewport), 32, 32).g > 0.95f,
+        "two cameras viewing one scenario share its debug geometry");
+    server.ViewportSetScenario(otherViewport, otherScenario);
+    debug.SetHidden();
+    Check(draw().b > 0.95f, "hiding debug instances changes ordinary visibility");
+    debug.SetVisible();
+    Check(draw().g > 0.95f, "showing debug instances restores geometry");
+    debug.ClearScenario(otherScenario);
+    Check(draw().g > 0.95f, "clearing a different scenario preserves debug geometry");
+    debug.ClearScenario(scenario);
+    Check(draw().b > 0.95f, "clearing a scenario removes its geometry");
+
+    debug.AddWorldSphere(scenario, Vector3(1.f, 1.f, 0.5f), 0.6f, -1.f, Color::Green, Color::Green);
+    draw();
+    int const solidPixels = countColor(viewport, 0, 64, true);
+    debug.Clear();
+    debug.AddWorldWireSphere(scenario, Vector3(1.f, 1.f, 0.5f), 0.6f, -1.f, Color::Green, Color::Green);
+    draw();
+    int const wirePixels = countColor(viewport, 0, 64, true);
+    Check(wirePixels > 0 && wirePixels < solidPixels, "wire sphere preserves wireframe rasterization");
+    debug.Clear();
+
+    auto surface = CreateRef<SurfaceTool>();
+    for (Vector3 position : {Vector3(0.f, 0.f, 0.25f), Vector3(0.f, 2.f, 0.25f),
+        Vector3(2.f, 2.f, 0.25f), Vector3(2.f, 0.f, 0.25f)})
+    {
+        surface->AddVertex(position);
+    }
+    for (uint32_t index : {0, 1, 2, 0, 2, 3})
+    {
+        surface->AddIndex(index);
+    }
+    auto occluder = surface->CreateMeshResource();
+    auto material = CreateRef<ShaderMaterial>();
+    ShaderConfig config;
+    config.m_rasterizerMode = RasterizerMode::SOLID_CULL_NONE;
+    material->SetShaderResource(server.GetBuiltinShaderResource("DebugOccluder", BuiltinShaders::DefaultUnlit, config));
+    material->SetShaderParameter("tint", Color::Red);
+    occluder->SetMaterial(material);
+    RID instance = server.Instance3DCreate();
+    server.Instance3DSetBase(instance, occluder->GetMeshRID());
+    server.Instance3DSetScenario(instance, scenario);
+    for (DebugRenderMode mode : {DebugRenderMode::USE_DEPTH, DebugRenderMode::ALWAYS, DebugRenderMode::X_RAY})
+    {
+        debug.AddWorldAABB(scenario, bounds, -1.f, Color::Green, Color::Green, mode);
+        Color const pixel = draw();
+        if (mode == DebugRenderMode::USE_DEPTH)
+        {
+            Check(pixel.r > 0.95f && pixel.g < 0.05f, "depth-tested debug shape is occluded");
+        }
+        else if (mode == DebugRenderMode::ALWAYS)
+        {
+            Check(pixel.g > 0.95f, "always-visible debug shape ignores occluders");
+        }
+        else
+        {
+            Check(pixel.g > 0.2f && pixel.r > 0.1f, "x-ray debug shape blends weak color through occluders");
+        }
+
+        debug.Clear();
+    }
+    server.Instance3DFree(instance);
+    debug.AddWorldAABB(scenario, bounds, 0.f, Color::Green, Color::Green);
+    Check(draw().g > 0.95f, "zero-duration shape renders in the submitting frame");
+    debug.EndFrame(0.f);
+    Check(draw().b > 0.95f, "zero-duration shape expires at frame end");
+    debug.AddWorldAABB(scenario, bounds, 2.f, Color::Red, Color::Green);
+    draw();
+    draw();
+    Check(draw().r > 0.95f, "rendering multiple viewports does not advance debug lifetimes");
+    debug.EndFrame(1.f);
+    Color const faded = draw();
+    Check(std::abs(faded.r - 0.5f) < 0.04f && std::abs(faded.g - 0.5f) < 0.04f,
+        "debug color interpolates without rebuilding geometry");
+    debug.SetHidden();
+    debug.EndFrame(1.f);
+    debug.SetVisible();
+    Check(draw().b > 0.95f, "hidden debug shapes still expire");
+    debug.AddWorldAABB(scenario, bounds, -1.f, Color::Green, Color::Green);
+    debug.EndFrame(100.f);
+    Check(draw().g > 0.95f, "negative duration persists across frame updates");
+    debug.Clear();
+
+    debug.AddScreenText(viewport, "Ming", AABB2(Vector2(32.f, 32.f), Vector2(64.f, 64.f)),
+        24.f, Vector2(1.f, 1.f), -1.f, Color::Green, Color::Green);
+    draw();
+    Check(countColor(viewport, 32, 64, true) > 0 && countColor(viewport, 0, 32, true) == 0,
+        "screen text is visible inside its aligned shrink-to-fit box");
+    Check(countColor(otherViewport, 0, 64, true) == 0, "screen text stays in its target viewport");
+    debug.ClearViewport(otherViewport);
+    draw();
+    Check(countColor(viewport, 32, 64, true) > 0, "clearing a different viewport preserves screen text");
+    debug.ClearViewport(viewport);
+    draw();
+    Check(countColor(viewport, 0, 64, true) == 0, "clearing a viewport removes its canvas items");
+    debug.AddMessage(viewport, "M", -1.f, Color::Red, Color::Red);
+    debug.AddMessage(viewport, "M", 1.f, Color::Green, Color::Green);
+    draw();
+    Check(countColor(viewport, 0, 24, true) > 0 && countColor(viewport, 26, 50, false) > 0,
+        "new debug messages appear above older messages");
+    debug.EndFrame(1.f);
+    draw();
+    Check(countColor(viewport, 0, 24, false) > 0 && countColor(viewport, 26, 50, false) == 0,
+        "message expiry repacks older messages to the top");
+    debug.Clear();
+
+    Matrix4x4 const textTransform(Vector3(0.f, 0.f, 1.f), Vector3(1.f, 0.f, 0.f),
+        Vector3(0.f, 1.f, 0.f), Vector3(1.f, 1.f, 0.5f));
+    debug.AddWorldText(scenario, "Ming", textTransform, 0.5f, Vector2(0.5f, 0.5f), -1.f,
+        Color::Green, Color::Green);
+    draw();
+    Check(countColor(viewport, 0, 64, true) > 0 && countColor(otherViewport, 0, 64, true) == 0,
+        "world text uses textured meshes in its target scenario");
+    debug.Clear();
+    debug.AddWorldAABB(RID::Invalid, bounds, -1.f);
+    debug.AddMessage(RID::Invalid, "ignored", -1.f);
+    Check(draw().b > 0.95f, "invalid debug targets do not render");
+
+    struct CapsuleDebugProbe : CapsuleCollider3D
+    {
+        using CapsuleCollider3D::RenderDebug;
+    };
+    struct CylinderDebugProbe : CylinderZCollider3D
+    {
+        using CylinderZCollider3D::RenderDebug;
+    };
+    auto* sceneTree = app.GetEngine()->m_sceneSystem->GetSceneTree();
+    auto* rootViewport = static_cast<Viewport*>(sceneTree->GetRoot());
+    server.ViewportSetScenario(otherViewport, rootViewport->GetScenarioRID());
+    auto* capsule = MemNew<CapsuleDebugProbe>();
+    capsule->m_localStart = Vector3(0.7f, 0.7f, 0.5f);
+    capsule->m_localEnd = Vector3(0.7f, 1.3f, 0.5f);
+    capsule->m_radius = 0.25f;
+    rootViewport->AddNode(capsule);
+    capsule->RenderDebug();
+    draw();
+    Check(countColor(otherViewport, 0, 64, false) > 0,
+        "capsule debug caller submits to its own viewport scenario");
+    debug.ClearScenario(rootViewport->GetScenarioRID());
+    auto* cylinder = MemNew<CylinderDebugProbe>();
+    cylinder->m_localStartXY = Vector2(1.3f, 1.f);
+    cylinder->m_localZRange = FloatRange(0.3f, 0.7f);
+    cylinder->m_radius = 0.3f;
+    rootViewport->AddNode(cylinder);
+    cylinder->RenderDebug();
+    draw();
+    Check(countColor(otherViewport, 0, 64, true) > 0,
+        "cylinder debug caller submits to its own viewport scenario");
+    debug.EndFrame(0.f);
+    draw();
+    Check(countColor(otherViewport, 0, 64, true) == 0,
+        "collider debug submissions expire after their frame");
+    capsule->QueueFree();
+    cylinder->QueueFree();
+    sceneTree->FlushPendingNode();
+    server.ViewportSetScenario(otherViewport, otherScenario);
+
+    auto* temporary = MemNew<Viewport>();
+    RID const temporaryTexture = server.ViewportGetTexture(temporary->GetViewportRID());
+    debug.AddWorldAABB(temporary->GetScenarioRID(), bounds, -1.f);
+    debug.AddMessage(temporary->GetViewportRID(), "cleanup", -1.f);
+    debug.PrepareRenderData();
+    MemDelete(temporary);
+    Check(server.GetTextureData(temporaryTexture) == nullptr, "viewport destruction releases its debug targets safely");
+    debug.PrepareRenderData();
+    debug.ClearScenario(scenario);
+    debug.ClearViewport(viewport);
+    server.ViewportFree(viewport);
+    server.ViewportFree(otherViewport);
+    server.ScenarioFree(scenario);
+    server.ScenarioFree(otherScenario);
+    server.CameraFree(camera);
+    std::printf("DEBUG_GIZMOS: PASS scenario and canvas rendering, depth, lifetime, text and target cleanup\n");
+}
+
+void RenderServerVerification::VerifyPipelineAndPostProcess(App& app)
 {
     auto& server = *app.GetEngine()->m_renderServer;
     RID viewport = server.ViewportCreate();
@@ -741,6 +1612,7 @@ void VerifyPipelineAndPostProcess(App& app)
     server.Instance3DSetVisible(second, false);
     auto draw = [&]()
     {
+        app.GetEngine()->m_debugGizmos->PrepareRenderData();
         server.Render();
         return ReadPixel(server, server.ViewportGetTexture(viewport));
     };
@@ -793,7 +1665,7 @@ void VerifyPipelineAndPostProcess(App& app)
     chain.AddPass(PostProcessPass("Single", solid));
     server.ViewportSetPostProcessChain(viewport, chain);
     Check(draw().r > 0.95f, "configured postprocess pass is bypassed and preserves scene color");
-    RID custom = server.TextureCreateRenderTarget("CustomFixture", IntVec2(64, 64));
+    RID custom = server.CreateRenderTargetTexture("CustomFixture", IntVec2(64, 64));
     std::string customSource(BuiltinShaders::PostProcessCopy);
     customSource.insert(customSource.find("struct VS_INPUT"), "Texture2D CustomTexture : register(t8);\nSamplerState CustomSampler : register(s8);\n");
     customSource.replace(customSource.find("return textureColor;"), std::string("return textureColor;").size(), "return CustomTexture.Sample(CustomSampler,input.uv);");
@@ -828,6 +1700,36 @@ void VerifyPipelineAndPostProcess(App& app)
         "removing the camera clears the previous 3D image");
     server.ViewportSetCamera(viewport, camera);
 
+    RID independent = server.ViewportCreate();
+    RID independentCamera = server.CameraCreate();
+    server.CameraSetOrthographic(independentCamera, 4.f, 0.f, 1.f);
+    server.CameraSetTransform(independentCamera, Matrix4x4::MakeTranslation3D(Vector3(4.f, 0.f, 0.f)));
+    server.ViewportSetResolution(independent, IntVec2(96, 48));
+    server.ViewportSetActive(independent, true);
+    server.ViewportSetCamera(independent, independentCamera);
+    server.ViewportSetScenario(independent, scenario);
+    server.ViewportSetClearColor(independent, Color::Blue);
+    RID independentLayer = server.CanvasLayerCreate();
+    RID independentItem = server.CanvasItemCreate();
+    server.CanvasLayerSetViewport(independentLayer, independent);
+    server.CanvasItemSetViewport(independentItem, independent);
+    server.CanvasLayerAddChild(independentLayer, independentItem);
+    server.CanvasItemAddRect(independentItem, AABB2(Vector2::Zero, Vector2(16, 48)), Color::Green);
+    draw();
+    Check(ReadPixel(server, server.ViewportGetTexture(independent), 12, 24).g > 0.95f
+        && ReadPixel(server, server.ViewportGetTexture(independent), 44, 24).b > 0.95f
+        && ReadPixel(server, server.ViewportGetTexture(viewport), 44, 32).r > 0.95f,
+        "different viewport sizes and world cameras keep canvas and scene projections independent");
+    server.ViewportSetResolution(independent, IntVec2(128, 80));
+    draw();
+    Check(ReadPixel(server, server.ViewportGetTexture(independent), 12, 24).g > 0.95f
+        && ReadPixel(server, server.ViewportGetTexture(independent), 80, 24).b > 0.95f,
+        "resizing one viewport preserves canvas pixel coordinates and its world camera");
+    server.CanvasItemFree(independentItem);
+    server.CanvasLayerFree(independentLayer);
+    server.ViewportFree(independent);
+    server.CameraFree(independentCamera);
+
     RID destination = server.ViewportCreate();
     server.ViewportSetResolution(destination, IntVec2(64, 64));
     server.ViewportSetActive(destination, true);
@@ -848,20 +1750,53 @@ void VerifyPipelineAndPostProcess(App& app)
     server.CanvasLayerFree(overlayLayer);
     Check(draw().r > 0.95f, "freeing the overlay restores the original scene color");
 
-    DebugGizmos::AddWorldAABB(AABB3(Vector3(0.25f, 0.25f, 0.1f), Vector3(1.75f, 1.75f, 0.2f)),
+    app.GetEngine()->m_debugGizmos->AddWorldAABB(scenario, AABB3(Vector3(0.25f, 0.25f, 0.1f), Vector3(1.75f, 1.75f, 0.2f)),
         -1.f, Color::Green, Color::Green, DebugRenderMode::ALWAYS);
     Check(draw().g > 0.95f, "world gizmos use the shared server upload and 3D draw path");
-    DebugGizmos::Clear();
+    app.GetEngine()->m_debugGizmos->Clear();
     Check(draw().r > 0.95f, "clearing world gizmos releases their geometry and restores scene color");
 
     server.Instance3DSetRenderPass(first, RenderRequestPass::Skybox);
-    Check(draw().r > 0.95f, "skybox pass renders into scene color");
+    Check(draw().b > 0.95f, "unregistered legacy skybox queue leaves the scene clear color");
     select(green, "depth_disabled,cull_disabled", Color::Green);
     server.Instance3DSetVisible(second, true);
-    Check(draw().g > 0.95f, "opaque pass executes after skybox pass");
-    server.Instance3DSetRenderPass(first, RenderRequestPass::EditorOverlay);
-    Check(draw().r > 0.95f, "editor overlay executes after copying opaque scene color");
+    Check(draw().g > 0.95f, "opaque pass renders independently of the unregistered skybox queue");
+    server.Instance3DSetRenderPass(first, RenderRequestPass::Transparent);
+    select(red, "blend_alpha,depth_disabled,cull_disabled", Color::Red);
+    Check(draw().r > 0.95f, "transparent pass executes after opaque scene color");
+    select(red, "blend_alpha,depth_disabled,cull_disabled", Color(1, 0, 0, 0.5f));
+    pixel = draw();
+    Check(std::abs(pixel.r - 0.5f) < 0.03f && std::abs(pixel.g - 0.5f) < 0.03f,
+        "transparent pass blends with opaque scene color");
+    select(red, "blend_alpha,depth_disabled,cull_disabled", Color(1, 0, 0, 0));
+    Check(draw().g > 0.95f, "zero alpha preserves the opaque scene behind transparent geometry");
+
+    select(red, "blend_alpha,depth_disabled,cull_disabled", Color::Red);
+    server.Instance3DSetRenderPass(second, RenderRequestPass::Transparent);
+    Check(draw().g > 0.95f, "higher transparent priority draws last");
+    server.Instance3DSetRenderPriority(first, 2);
+    Check(draw().r > 0.95f, "changing transparent priority reverses overlapping draw order");
+    server.Instance3DSetRenderPriority(first, 0);
+    select(green, "blend_alpha,depth_read_only_less_equal,cull_disabled", Color::Green);
+    Check(draw().g > 0.95f, "depth-disabled transparent geometry does not write depth");
+
     server.Instance3DSetRenderPass(first, RenderRequestPass::Opaque);
+    select(red, "depth_read_write_less_equal,cull_disabled", Color::Red);
+    Check(draw().r > 0.95f, "transparent geometry with depth testing is occluded by opaque depth");
+    select(green, "blend_alpha,depth_disabled,cull_disabled", Color::Green);
+    Check(draw().g > 0.95f, "depth-disabled transparent geometry covers a nearer opaque object");
+    RID transparentOverlayLayer = server.CanvasLayerCreate();
+    RID transparentOverlayItem = server.CanvasItemCreate();
+    server.CanvasLayerSetViewport(transparentOverlayLayer, viewport);
+    server.CanvasItemSetViewport(transparentOverlayItem, viewport);
+    server.CanvasLayerAddChild(transparentOverlayLayer, transparentOverlayItem);
+    server.CanvasItemAddRect(transparentOverlayItem, AABB2(Vector2::Zero, Vector2(32, 64)), Color::Blue);
+    Check(draw().b > 0.95f, "2D draws after the completed transparent scene color");
+    Check(ReadPixel(server, server.ViewportGetTexture(viewport), 44, 32).g > 0.95f,
+        "transparent scene color survives copying outside the 2D overlay");
+    server.CanvasItemFree(transparentOverlayItem);
+    server.CanvasLayerFree(transparentOverlayLayer);
+    server.Instance3DSetRenderPass(second, RenderRequestPass::Opaque);
     server.Instance3DSetVisible(second, false);
 
     auto originalShader = red->GetShaderResource();
@@ -900,6 +1835,28 @@ void VerifyPipelineAndPostProcess(App& app)
         lights.push_back(light);
         lightInstances.push_back(instance);
     }
+    RID otherCamera = server.CameraCreate();
+    server.CameraSetOrthographic(otherCamera, 4.f, 0.f, 1.f);
+    server.ViewportSetCamera(lightViewport, otherCamera);
+    server.ViewportSetResolution(lightViewport, IntVec2(32, 16));
+    for (int frame = 0; frame < 2; ++frame)
+    {
+        pixel = draw();
+        RID otherOutput = server.ViewportGetTexture(lightViewport);
+        Check(ReadPixel(server, otherOutput, 4, 12).g > 0.95f
+            && ReadPixel(server, otherOutput, 16, 8).g < 0.5f,
+            "different viewport size and camera projection do not leak into another view");
+        Check(ReadPixel(server, server.ViewportGetTexture(viewport), 44, 32).r > 0.95f,
+            "the first viewport retains its own projection and resolution");
+    }
+    server.ViewportSetResolution(lightViewport, IntVec2(48, 24));
+    draw();
+    Check(server.GetTextureData(server.ViewportGetTexture(lightViewport))->GetDimensions() == IntVec2(48, 24)
+        && ReadPixel(server, server.ViewportGetTexture(lightViewport), 6, 18).g > 0.95f,
+        "resizing one viewport rebuilds its view and fullscreen output range");
+    server.ViewportSetCamera(lightViewport, camera);
+    server.CameraFree(otherCamera);
+    server.ViewportSetResolution(lightViewport, IntVec2(64, 64));
     for (int frame = 0; frame < 2; ++frame)
     {
         pixel = draw();
@@ -1007,7 +1964,7 @@ void VerifyPipelineAndPostProcess(App& app)
     RID standardRID = server.PrepareMaterial(*standard);
     RID generated = server.GetMaterialData(standardRID)->m_shader;
     Check(server.GetShaderData(generated) != nullptr
-        && generated != server.GetDefaultLitShaderResource()->GetShaderRID(), "standard 3D owns a generated shader");
+        && generated != server.GetBuiltinShaderResource("DefaultLit", BuiltinShaders::DefaultLit)->GetShaderRID(), "standard 3D owns a generated shader");
     standard->SetTint(Color::Green);
     standard->SetDiffuseTexture(samplerTexture);
     standard->SetSamplerMode(SamplerMode::BILINEAR_WRAP);
@@ -1030,6 +1987,56 @@ void VerifyPipelineAndPostProcess(App& app)
     std::printf("PIPELINE_POSTPROCESS: PASS GPU blend, depth, cull, wireframe, postprocess bypass, viewport composition and resize\n");
 }
 
+void RenderServerVerification::VerifyShutdown(App& app)
+{
+    app.GetEngine()->m_debugGizmos->Shutdown();
+    app.GetEngine()->m_debugGizmos->Shutdown();
+    auto* server = app.GetEngine()->m_renderServer;
+    RID defaultShader = server->GetDefaultUnlitShaderResource()->GetShaderRID();
+    RID defaultMaterial = server->PrepareMaterial(*server->GetDefaultMaterialResource());
+    app.Shutdown();
+    server->Shutdown();
+    Check(server->GetShaderData(defaultShader) == nullptr && server->GetMaterialData(defaultMaterial) == nullptr,
+        "shutdown releases builtin shader and material registrations");
+    Check(!server->GetDefaultUnlitShaderResource().IsValid() && !server->GetDefaultMaterialResource().IsValid(),
+        "shutdown clears storage default resource references");
+    std::printf("RENDER_STORAGE: PASS pipeline independence, builtin cache and idempotent shutdown\n");
+}
+
+void PreviewDebugGizmos(App& app)
+{
+    auto* sceneTree = app.GetEngine()->m_sceneSystem->GetSceneTree();
+    auto* viewport = static_cast<Viewport*>(sceneTree->GetRoot());
+    auto* camera = MemNew<Camera3D>();
+    camera->SetOrthogonal(8.f, 0.f, 10.f);
+    camera->SetLocalPosition(Vector3(0.f, 0.f, -1.f));
+    sceneTree->GetScene()->AddNode(camera);
+    auto& debug = *app.GetEngine()->m_debugGizmos;
+    RID const scenario = viewport->GetScenarioRID();
+    debug.AddWorldSphere(scenario, Vector3(-4.f, 1.f, 1.f), 0.6f, -1.f, Color::Orange, Color::Orange);
+    debug.AddWorldWireSphere(scenario, Vector3(-2.f, 1.f, 1.f), 0.6f, -1.f, Color::Green, Color::Green);
+    debug.AddWorldWireCylinder(scenario, Vector3(0.f, 1.f, 0.3f), Vector3(0.f, 1.f, 1.7f),
+        0.5f, -1.f, Color::Cyan, Color::Cyan);
+    debug.AddWorldWireCapsule(scenario, Vector3(2.f, 0.6f, 1.f), Vector3(2.f, 1.4f, 1.f),
+        0.35f, -1.f, Color::Orange, Color::Orange);
+    debug.AddWorldArrow(scenario, Vector3(3.5f, 0.5f, 1.f), Vector3(4.5f, 1.5f, 1.f),
+        0.12f, -1.f, Color::Green, Color::Green);
+    Matrix4x4 const transform(Vector3(0.f, 0.f, 1.f), Vector3(1.f, 0.f, 0.f),
+        Vector3(0.f, 1.f, 0.f), Vector3(0.f, -1.f, 1.f));
+    debug.AddWorldText(scenario, "World text / Mesh + Shader + Instance RID", transform, 0.35f,
+        Vector2(0.5f, 0.5f), -1.f, Color::White, Color::White);
+    debug.AddScreenText(viewport->GetViewportRID(), "DebugGizmos: ordinary Scenario + Canvas rendering",
+        AABB2(Vector2(24.f, 72.f), Vector2(1200.f, 112.f)), 28.f, Vector2::Zero, -1.f);
+    debug.AddMessage(viewport->GetViewportRID(), "Persistent message", -1.f, Color::White, Color::White);
+    debug.AddMessage(viewport->GetViewportRID(), "Newer message / expires after 5 seconds", 5.f,
+        Color::Green, Color::Orange);
+    glfwSetWindowTitle(app.GetEngine()->m_windowSystem->GetGLFWWindow(), "DebugGizmos Preview");
+    while (!app.IsQuitting())
+    {
+        app.RunFrame();
+    }
+}
+
 int main(int argc, char** argv)
 {
 	try
@@ -1040,17 +2047,66 @@ int main(int argc, char** argv)
 		App app(config);
 		app.Startup();
 		Check(!app.IsQuitting(), "preview startup");
-		bool preview = argc == 1 || (argc > 2 && std::string(argv[2]) == "--preview");
+		bool const debugPreview = argc > 2 && std::string(argv[2]) == "--debug-gizmos-preview";
+		bool preview = debugPreview || argc == 1 || (argc > 2 && std::string(argv[2]) == "--preview");
+		for (int index = 2; index < argc; ++index)
+		{
+			if (std::string(argv[index]) == "--preview")
+			{
+				preview = true;
+			}
+		}
 		glfwSetWindowTitle(app.GetEngine()->m_windowSystem->GetGLFWWindow(), "MShader Preview");
 		if (!preview)
 		{
 			glfwHideWindow(app.GetEngine()->m_windowSystem->GetGLFWWindow());
 		}
+		if (argc > 2 && std::string(argv[2]) == "--render-graph-only")
+		{
+			RenderServerVerification::VerifyRenderGraph(app);
+			RenderServerVerification::VerifyMainLightShadow(app);
+			std::printf("RENDER_GRAPH: PASS graph execution and main light shadow depth\n");
+			return 0;
+		}
+		if (argc > 2 && std::string(argv[2]) == "--canvas-only")
+		{
+			VerifyCanvasTextureRIDs(app);
+			RenderServerVerification::VerifyCanvasBatching(app);
+			Populate(app);
+			for (int frame = 0; frame < 4; ++frame)
+			{
+				app.RunFrame();
+			}
+			VerifyImage(app, config.projectPath.parent_path());
+			std::printf("CANVAS: PASS batching, independent Diffuse bindings and 3D material texture regression\n");
+			std::fflush(stdout);
+			if (preview)
+			{
+				while (!app.IsQuitting())
+				{
+					UpdatePreviewLayout(app);
+					app.RunFrame();
+				}
+			}
+			updatingMaterial = nullptr;
+			parameterMaterials.clear();
+			app.Shutdown();
+			return 0;
+		}
 		Check(!ResourceLoader::Load("res://Bad.mshader").IsValid(), "HLSL compilation failure returns no resource");
 		VerifyParsing();
-		VerifyRenderData(app);
-		VerifyPipelineAndPostProcess(app);
+		RenderServerVerification::VerifyRenderData(app);
+		RenderServerVerification::VerifyRenderGraph(app);
+		RenderServerVerification::VerifyMainLightShadow(app);
+		RenderServerVerification::VerifyPipelineAndPostProcess(app);
+		RenderServerVerification::VerifyDebugGizmos(app);
+		if (debugPreview)
+		{
+			PreviewDebugGizmos(app);
+			return 0;
+		}
 		VerifyCanvasTextureRIDs(app);
+		RenderServerVerification::VerifyCanvasBatching(app);
 		Populate(app);
 		for (int frame = 0; frame < 4; ++frame)
 		{
@@ -1079,7 +2135,7 @@ int main(int argc, char** argv)
 		}
 		updatingMaterial = nullptr;
 		parameterMaterials.clear();
-		app.Shutdown();
+		RenderServerVerification::VerifyShutdown(app);
 		return 0;
 	}
 	catch (std::exception const& error)

@@ -1,59 +1,16 @@
+#include <algorithm>
 #include "MingEngine/Engine/Render/DebugGizmos.hpp"
 #include "MingEngine/Engine/Render/DebugObject.hpp"
 
-#include "MingEngine/Core/Clock.hpp"
-#include "MingEngine/Core/ErrorWarningAssert.hpp"
 #include "MingEngine/Core/Math/MathUtils.hpp"
 #include "MingEngine/Core/Render/Vertex.hpp"
 #include "MingEngine/Core/Render/VertexUtils.hpp"
-#include "MingEngine/Core/Time.hpp"
-#include "MingEngine/Engine/Application/Engine.hpp"
-#include "MingEngine/Engine/Render/BitmapFont.hpp"
 #include "MingEngine/Engine/Render/RenderServer.hpp"
-#include "MingEngine/Engine/Render/VertexBuffer.hpp"
 
 using namespace Math;
 
 namespace
 {
-// — DebugGizmos internal static state —
-DebugRenderConfig s_debugRenderConfig;
-
-std::vector<DebugObject> s_debugObjects;
-std::vector<DebugObject> s_debugMessages;
-
-bool s_isVisible = true;
-
-
-std::array<std::vector<RenderRequest>, static_cast<size_t>(RenderRequestPass::Count)> s_renderRequests;
-
-void AddDebugObject(DebugObject&& object)
-{
-	if (object.mode != DebugRenderMode::X_RAY)
-	{
-		s_debugObjects.emplace_back(std::move(object));
-		return;
-	}
-
-	RenderServer* server = s_debugRenderConfig.m_renderServer;
-	if (server == nullptr)
-	{
-		return;
-	}
-
-	DebugObject depthObject = object.Clone(*server);
-	depthObject.mode        = DebugRenderMode::USE_DEPTH;
-
-	object.mode         = DebugRenderMode::ALWAYS;
-	object.startColor.a = object.startColor.a * 0.35f;
-	object.endColor.a   = object.endColor.a * 0.35f;
-
-	// 1) Draw the translucent object through geometry.
-	// 2) Draw the normal depth-tested object on top.
-	s_debugObjects.emplace_back(std::move(object));
-	s_debugObjects.emplace_back(std::move(depthObject));
-}
-
 DebugObject MakeDebugObject(
 	DebugObjectType type,
 	float           duration,
@@ -71,17 +28,6 @@ DebugObject MakeDebugObject(
 	return object;
 }
 
-void CreateVertexBufferForObject(DebugObject& object)
-{
-	RenderServer* server = s_debugRenderConfig.m_renderServer;
-	if (server == nullptr || object.verts.empty())
-	{
-		return;
-	}
-
-	object.CreateVertexBuffer(*server);
-}
-
 DebugObject MakeWorldSphereObject(
 	DebugObjectType type,
 	Vector3 const&  center,
@@ -95,7 +41,6 @@ DebugObject MakeWorldSphereObject(
 	object.center      = center;
 	object.radius      = radius;
 	AddVertsForSphere3D(object.verts, center, radius, startColor);
-	CreateVertexBufferForObject(object);
 	return object;
 }
 
@@ -114,7 +59,6 @@ DebugObject MakeWorldCylinderObject(
 	object.end         = end;
 	object.radius      = radius;
 	AddVertsForCylinder3D(object.verts, start, end, radius, startColor);
-	CreateVertexBufferForObject(object);
 	return object;
 }
 
@@ -133,7 +77,6 @@ DebugObject MakeWorldCapsuleObject(
 	object.end         = end;
 	object.radius      = radius;
 	AddVertsForCapsule3D(object.verts, start, end, radius, startColor);
-	CreateVertexBufferForObject(object);
 	return object;
 }
 
@@ -152,7 +95,6 @@ DebugObject MakeWorldArrowObject(
 	object.end         = end;
 	object.radius      = radius;
 	AddVertsForArrow3D(object.verts, start, end, radius, startColor);
-	CreateVertexBufferForObject(object);
 	return object;
 }
 
@@ -169,7 +111,6 @@ DebugObject MakeWorldAABBObject(
 	object.transform   = transform;
 	AddVertsForAABB3D(object.verts, bounds, startColor);
 	TransformVertexArray3D(object.verts, transform);
-	CreateVertexBufferForObject(object);
 	return object;
 }
 
@@ -194,111 +135,150 @@ void UpdateDebugObjectLifetimes(std::vector<DebugObject>& objects, float deltaSe
 }
 } // namespace
 
-// — Lifecycle —
-void DebugGizmos::Startup(DebugRenderConfig const& config)
+DebugGizmos::~DebugGizmos()
 {
-	s_debugRenderConfig = config;
-	s_debugObjects.clear();
-	s_debugMessages.clear();
-	s_isVisible = true;
+	Shutdown();
+}
 
+void DebugGizmos::Startup(RenderServer& server)
+{
+	Shutdown();
+	m_renderServer = &server;
+	m_isVisible    = true;
 }
 
 void DebugGizmos::Shutdown()
 {
-
-	for (auto& requests : s_renderRequests)
-	{
-		requests.clear();
-	}
-	s_debugRenderConfig.m_renderServer = nullptr;
-	s_debugObjects.clear();
-	s_debugMessages.clear();
-	s_isVisible = false;
+	Clear();
+	m_font         = {};
+	m_renderServer = nullptr;
 }
 
-// — Per-frame —
-void DebugGizmos::BeginFrame()
+void DebugGizmos::EndFrame(float deltaSeconds)
 {
+	UpdateDebugObjectLifetimes(m_debugObjects, std::max(0.f, deltaSeconds));
 }
 
-void DebugGizmos::EndFrame()
-{
-	// Update DebugObject lifetimes and remove expired objects
-	float dt = (float)Clock::GetSystemClock().GetDeltaSeconds();
-	UpdateDebugObjectLifetimes(s_debugObjects, dt);
-	UpdateDebugObjectLifetimes(s_debugMessages, dt);
-}
-
-// — Control —
 void DebugGizmos::SetVisible()
 {
-	s_isVisible = true;
+	SetVisibility(true);
 }
 
 void DebugGizmos::SetHidden()
 {
-	s_isVisible = false;
+	SetVisibility(false);
+}
+
+void DebugGizmos::SetVisibility(bool visible)
+{
+	m_isVisible = visible;
+	for (DebugObject& object : m_debugObjects)
+	{
+		object.SetVisible(visible);
+	}
 }
 
 void DebugGizmos::Clear()
 {
-	s_debugObjects.clear();
-	s_debugMessages.clear();
-}
-
-// — Prepare —
-void DebugGizmos::PrepareRenderRequests()
-{
-	for (auto& requests : s_renderRequests)
+	m_debugObjects.clear();
+	if (m_renderServer != nullptr)
 	{
-		requests.clear();
+		for (auto const& entry : m_canvasLayers)
+		{
+			m_renderServer->CanvasLayerFree(entry.second);
+		}
 	}
 
-	if (!s_isVisible)
+	m_canvasLayers.clear();
+}
+
+void DebugGizmos::ClearScenario(RID scenario)
+{
+	m_debugObjects.erase(
+		std::remove_if(
+			m_debugObjects.begin(),
+			m_debugObjects.end(),
+			[scenario](DebugObject const& object)
+			{
+				return !object.IsScreenObject() && object.target == scenario;
+			}),
+		m_debugObjects.end());
+}
+
+void DebugGizmos::ClearViewport(RID viewport)
+{
+	m_debugObjects.erase(
+		std::remove_if(
+			m_debugObjects.begin(),
+			m_debugObjects.end(),
+			[viewport](DebugObject const& object)
+			{
+				return object.IsScreenObject() && object.target == viewport;
+			}),
+		m_debugObjects.end());
+	auto found = m_canvasLayers.find(viewport);
+	if (found != m_canvasLayers.end())
+	{
+		m_renderServer->CanvasLayerFree(found->second);
+		m_canvasLayers.erase(found);
+	}
+}
+
+void DebugGizmos::AddDebugObject(RID target, DebugObject&& object)
+{
+	if (m_renderServer == nullptr || !target.IsValid())
 	{
 		return;
 	}
 
-	RenderServer* server = s_debugRenderConfig.m_renderServer;
-	if (server == nullptr)
+	object.target = target;
+	m_debugObjects.emplace_back(std::move(object));
+}
+
+void DebugGizmos::PrepareRenderData()
+{
+	if (m_renderServer == nullptr)
 	{
 		return;
 	}
 
-	// TODO: Restore BitmapFont creation when RenderServer exposes a factory method
-	BitmapFont* font = nullptr;
-
-	for (DebugObject& obj : s_debugObjects)
+	std::map<RID, int> messageLines;
+	for (auto it = m_debugObjects.rbegin(); it != m_debugObjects.rend(); ++it)
 	{
-		obj.UpdateRenderData(*server, font);
-		RenderRequest request = obj.SubmitRenderRequest();
-		if (request.m_vertexBuffer != nullptr)
+		DebugObject& object = *it;
+		RID          layer  = RID::Invalid;
+		if (object.IsScreenObject())
 		{
-			s_renderRequests[static_cast<size_t>(request.m_pass)].push_back(request);
+			auto found = m_canvasLayers.find(object.target);
+			if (found == m_canvasLayers.end())
+			{
+				layer = m_renderServer->CanvasLayerCreate();
+				m_renderServer->CanvasLayerSetViewport(layer, object.target);
+				m_canvasLayers.emplace(object.target, layer);
+			}
+			else
+			{
+				layer = found->second;
+			}
 		}
-	}
 
-	for (int messageIndex = 0; messageIndex < (int)s_debugMessages.size(); ++messageIndex)
-	{
-		DebugObject& obj = s_debugMessages[messageIndex];
-		obj.UpdateRenderData(*server, font, (int)s_debugMessages.size() - messageIndex - 1);
-		RenderRequest request = obj.SubmitRenderRequest();
-		if (request.m_vertexBuffer != nullptr)
+		if ((object.IsScreenObject() || object.type == DebugObjectType::WORLD_TEXT) && !m_font.IsValid())
 		{
-			s_renderRequests[static_cast<size_t>(request.m_pass)].push_back(request);
+			m_font = FontResource::CreateDefault();
 		}
+
+		int line = object.type == DebugObjectType::MESSAGE ? messageLines[object.target]++ : -1;
+		object.UpdateRenderData(
+			*m_renderServer,
+			m_font.IsValid() ? m_font->GetFontRID() : RID::Invalid,
+			layer,
+			line,
+			m_isVisible);
 	}
 }
 
-// — Render request access —
-std::vector<RenderRequest> const& DebugGizmos::GetRenderRequests(RenderRequestPass pass)
-{
-	return s_renderRequests[static_cast<size_t>(pass)];
-}
-
-// — Geometry (world space) —
 void DebugGizmos::AddWorldSphere(
+	RID             scenario,
 	Vector3 const&  center,
 	float           radius,
 	float           duration,
@@ -307,10 +287,12 @@ void DebugGizmos::AddWorldSphere(
 	DebugRenderMode mode)
 {
 	AddDebugObject(
+		scenario,
 		MakeWorldSphereObject(DebugObjectType::WORLD_SPHERE, center, radius, duration, startColor, endColor, mode));
 }
 
 void DebugGizmos::AddWorldWireSphere(
+	RID             scenario,
 	Vector3 const&  center,
 	float           radius,
 	float           duration,
@@ -318,17 +300,20 @@ void DebugGizmos::AddWorldWireSphere(
 	Color const&    endColor,
 	DebugRenderMode mode)
 {
-	AddDebugObject(MakeWorldSphereObject(
-		DebugObjectType::WORLD_WIRE_SPHERE,
-		center,
-		radius,
-		duration,
-		startColor,
-		endColor,
-		mode));
+	AddDebugObject(
+		scenario,
+		MakeWorldSphereObject(
+			DebugObjectType::WORLD_WIRE_SPHERE,
+			center,
+			radius,
+			duration,
+			startColor,
+			endColor,
+			mode));
 }
 
 void DebugGizmos::AddWorldCylinder(
+	RID             scenario,
 	Vector3 const&  start,
 	Vector3 const&  end,
 	float           radius,
@@ -337,18 +322,21 @@ void DebugGizmos::AddWorldCylinder(
 	Color const&    endColor,
 	DebugRenderMode mode)
 {
-	AddDebugObject(MakeWorldCylinderObject(
-		DebugObjectType::WORLD_CYLINDER,
-		start,
-		end,
-		radius,
-		duration,
-		startColor,
-		endColor,
-		mode));
+	AddDebugObject(
+		scenario,
+		MakeWorldCylinderObject(
+			DebugObjectType::WORLD_CYLINDER,
+			start,
+			end,
+			radius,
+			duration,
+			startColor,
+			endColor,
+			mode));
 }
 
 void DebugGizmos::AddWorldWireCylinder(
+	RID             scenario,
 	Vector3 const&  start,
 	Vector3 const&  end,
 	float           radius,
@@ -357,45 +345,57 @@ void DebugGizmos::AddWorldWireCylinder(
 	Color const&    endColor,
 	DebugRenderMode mode)
 {
-	AddDebugObject(MakeWorldCylinderObject(
-		DebugObjectType::WORLD_WIRE_CYLINDER,
-		start,
-		end,
-		radius,
-		duration,
-		startColor,
-		endColor,
-		mode));
+	AddDebugObject(
+		scenario,
+		MakeWorldCylinderObject(
+			DebugObjectType::WORLD_WIRE_CYLINDER,
+			start,
+			end,
+			radius,
+			duration,
+			startColor,
+			endColor,
+			mode));
 }
 
 void DebugGizmos::AddWorldWireCylinder(
-	CylinderZ3 const& cylinder, Color const& color, float duration, DebugRenderMode mode)
+	RID scenario, CylinderZ3 const& cylinder, Color const& color, float duration, DebugRenderMode mode)
 {
-	AddDebugObject(MakeWorldCylinderObject(
-		DebugObjectType::WORLD_WIRE_CYLINDER,
-		Vector3(cylinder.m_centerXY.x, cylinder.m_centerXY.y, cylinder.m_minMaxZ.m_min),
-		Vector3(cylinder.m_centerXY.x, cylinder.m_centerXY.y, cylinder.m_minMaxZ.m_max),
-		cylinder.m_radius,
-		duration,
-		color,
-		color,
-		mode));
+	AddDebugObject(
+		scenario,
+		MakeWorldCylinderObject(
+			DebugObjectType::WORLD_WIRE_CYLINDER,
+			Vector3(cylinder.m_centerXY.x, cylinder.m_centerXY.y, cylinder.m_minMaxZ.m_min),
+			Vector3(cylinder.m_centerXY.x, cylinder.m_centerXY.y, cylinder.m_minMaxZ.m_max),
+			cylinder.m_radius,
+			duration,
+			color,
+			color,
+			mode));
 }
 
 void DebugGizmos::AddWorldAABB(
-	AABB3 const& bounds, float duration, Color const& startColor, Color const& endColor, DebugRenderMode mode)
+	RID             scenario,
+	AABB3 const&    bounds,
+	float           duration,
+	Color const&    startColor,
+	Color const&    endColor,
+	DebugRenderMode mode)
 {
-	AddDebugObject(MakeWorldAABBObject(
-		DebugObjectType::WORLD_AABB,
-		bounds,
-		Matrix4x4::Identity,
-		duration,
-		startColor,
-		endColor,
-		mode));
+	AddDebugObject(
+		scenario,
+		MakeWorldAABBObject(
+			DebugObjectType::WORLD_AABB,
+			bounds,
+			Matrix4x4::Identity,
+			duration,
+			startColor,
+			endColor,
+			mode));
 }
 
 void DebugGizmos::AddWorldAABB(
+	RID              scenario,
 	AABB3 const&     bounds,
 	Matrix4x4 const& transform,
 	float            duration,
@@ -404,23 +404,32 @@ void DebugGizmos::AddWorldAABB(
 	DebugRenderMode  mode)
 {
 	AddDebugObject(
+		scenario,
 		MakeWorldAABBObject(DebugObjectType::WORLD_AABB, bounds, transform, duration, startColor, endColor, mode));
 }
 
 void DebugGizmos::AddWorldWireAABB(
-	AABB3 const& bounds, float duration, Color const& startColor, Color const& endColor, DebugRenderMode mode)
+	RID             scenario,
+	AABB3 const&    bounds,
+	float           duration,
+	Color const&    startColor,
+	Color const&    endColor,
+	DebugRenderMode mode)
 {
-	AddDebugObject(MakeWorldAABBObject(
-		DebugObjectType::WORLD_WIRE_AABB,
-		bounds,
-		Matrix4x4::Identity,
-		duration,
-		startColor,
-		endColor,
-		mode));
+	AddDebugObject(
+		scenario,
+		MakeWorldAABBObject(
+			DebugObjectType::WORLD_WIRE_AABB,
+			bounds,
+			Matrix4x4::Identity,
+			duration,
+			startColor,
+			endColor,
+			mode));
 }
 
 void DebugGizmos::AddWorldWireAABB(
+	RID              scenario,
 	AABB3 const&     bounds,
 	Matrix4x4 const& transform,
 	float            duration,
@@ -429,50 +438,12 @@ void DebugGizmos::AddWorldWireAABB(
 	DebugRenderMode  mode)
 {
 	AddDebugObject(
+		scenario,
 		MakeWorldAABBObject(DebugObjectType::WORLD_WIRE_AABB, bounds, transform, duration, startColor, endColor, mode));
 }
 
 void DebugGizmos::AddWorldCapsule(
-	Vector3 const&  start,
-	Vector3 const&  end,
-	float           radius,
-	float           duration,
-	Color const&    startColor,
-	Color const&    endColor,
-	DebugRenderMode mode)
-{
-	AddDebugObject(MakeWorldCapsuleObject(
-		DebugObjectType::WORLD_CAPSULE,
-		start,
-		end,
-		radius,
-		duration,
-		startColor,
-		endColor,
-		mode));
-}
-
-void DebugGizmos::AddWorldWireCapsule(
-	Vector3 const&  start,
-	Vector3 const&  end,
-	float           radius,
-	float           duration,
-	Color const&    startColor,
-	Color const&    endColor,
-	DebugRenderMode mode)
-{
-	AddDebugObject(MakeWorldCapsuleObject(
-		DebugObjectType::WORLD_WIRE_CAPSULE,
-		start,
-		end,
-		radius,
-		duration,
-		startColor,
-		endColor,
-		mode));
-}
-
-void DebugGizmos::AddWorldArrow(
+	RID             scenario,
 	Vector3 const&  start,
 	Vector3 const&  end,
 	float           radius,
@@ -482,10 +453,20 @@ void DebugGizmos::AddWorldArrow(
 	DebugRenderMode mode)
 {
 	AddDebugObject(
-		MakeWorldArrowObject(DebugObjectType::WORLD_ARROW, start, end, radius, duration, startColor, endColor, mode));
+		scenario,
+		MakeWorldCapsuleObject(
+			DebugObjectType::WORLD_CAPSULE,
+			start,
+			end,
+			radius,
+			duration,
+			startColor,
+			endColor,
+			mode));
 }
 
-void DebugGizmos::AddWorldWireArrow(
+void DebugGizmos::AddWorldWireCapsule(
+	RID             scenario,
 	Vector3 const&  start,
 	Vector3 const&  end,
 	float           radius,
@@ -494,18 +475,59 @@ void DebugGizmos::AddWorldWireArrow(
 	Color const&    endColor,
 	DebugRenderMode mode)
 {
-	AddDebugObject(MakeWorldArrowObject(
-		DebugObjectType::WORLD_WIRE_ARROW,
-		start,
-		end,
-		radius,
-		duration,
-		startColor,
-		endColor,
-		mode));
+	AddDebugObject(
+		scenario,
+		MakeWorldCapsuleObject(
+			DebugObjectType::WORLD_WIRE_CAPSULE,
+			start,
+			end,
+			radius,
+			duration,
+			startColor,
+			endColor,
+			mode));
+}
+
+void DebugGizmos::AddWorldArrow(
+	RID             scenario,
+	Vector3 const&  start,
+	Vector3 const&  end,
+	float           radius,
+	float           duration,
+	Color const&    startColor,
+	Color const&    endColor,
+	DebugRenderMode mode)
+{
+	AddDebugObject(
+		scenario,
+		MakeWorldArrowObject(DebugObjectType::WORLD_ARROW, start, end, radius, duration, startColor, endColor, mode));
+}
+
+void DebugGizmos::AddWorldWireArrow(
+	RID             scenario,
+	Vector3 const&  start,
+	Vector3 const&  end,
+	float           radius,
+	float           duration,
+	Color const&    startColor,
+	Color const&    endColor,
+	DebugRenderMode mode)
+{
+	AddDebugObject(
+		scenario,
+		MakeWorldArrowObject(
+			DebugObjectType::WORLD_WIRE_ARROW,
+			start,
+			end,
+			radius,
+			duration,
+			startColor,
+			endColor,
+			mode));
 }
 
 void DebugGizmos::AddBasis(
+	RID              scenario,
 	Matrix4x4 const& transform,
 	float            duration,
 	float            length,
@@ -531,17 +553,18 @@ void DebugGizmos::AddBasis(
 	yColor.a = yColor.a * alphaScale;
 	zColor.a = zColor.a * alphaScale;
 
-	AddWorldArrow(origin, xEnd, radius, duration, xColor, xColor, mode);
-	AddWorldArrow(origin, yEnd, radius, duration, yColor, yColor, mode);
-	AddWorldArrow(origin, zEnd, radius, duration, zColor, zColor, mode);
+	AddWorldArrow(scenario, origin, xEnd, radius, duration, xColor, xColor, mode);
+	AddWorldArrow(scenario, origin, yEnd, radius, duration, yColor, yColor, mode);
+	AddWorldArrow(scenario, origin, zEnd, radius, duration, zColor, zColor, mode);
 }
 
-void DebugGizmos::AddWorldBasis(Matrix4x4 const& transform, float duration, DebugRenderMode mode)
+void DebugGizmos::AddWorldBasis(RID scenario, Matrix4x4 const& transform, float duration, DebugRenderMode mode)
 {
-	AddBasis(transform, duration, 1.0f, 0.1f, 1.0f, 1.0f, mode);
+	AddBasis(scenario, transform, duration, 1.0f, 0.1f, 1.0f, 1.0f, mode);
 }
 
 void DebugGizmos::AddWorldText(
+	RID                scenario,
 	std::string const& text,
 	Matrix4x4 const&   transform,
 	float              textHeight,
@@ -556,11 +579,12 @@ void DebugGizmos::AddWorldText(
 	object.transform   = transform;
 	object.textHeight  = textHeight;
 	object.alignment   = alignment;
-	AddDebugObject(std::move(object));
+	AddDebugObject(scenario, std::move(object));
 }
 
 // — Geometry (screen space) —
 void DebugGizmos::AddScreenText(
+	RID                viewport,
 	std::string const& text,
 	AABB2 const&       box,
 	float              cellHeight,
@@ -575,20 +599,21 @@ void DebugGizmos::AddScreenText(
 	object.screenBox  = box;
 	object.textHeight = cellHeight;
 	object.alignment  = alignment;
-	AddDebugObject(std::move(object));
+	AddDebugObject(viewport, std::move(object));
 }
 
-void DebugGizmos::AddMessage(std::string const& text, float duration, Color const& startColor, Color const& endColor)
+void DebugGizmos::AddMessage(
+	RID viewport, std::string const& text, float duration, Color const& startColor, Color const& endColor)
 {
 	DebugObject object =
 		MakeDebugObject(DebugObjectType::MESSAGE, duration, startColor, endColor, DebugRenderMode::ALWAYS);
 	object.text       = text;
 	object.textHeight = 24.f;
 	object.alignment  = Vector2(0.f, 0.5f);
-	s_debugMessages.push_back(std::move(object));
+	AddDebugObject(viewport, std::move(object));
 }
 
-void DebugGizmos::AddWorldGrid(float duration, int halfExtent)
+void DebugGizmos::AddWorldGrid(RID scenario, float duration, int halfExtent)
 {
 	Color const kAxisXColor(1.f, 70.f / 255.f, 105.f / 255.f, 1.f);
 	Color const kAxisYColor(155.f / 255.f, 225.f / 255.f, 20.f / 255.f, 1.f);
@@ -697,6 +722,5 @@ void DebugGizmos::AddWorldGrid(float duration, int halfExtent)
 		}
 	}
 
-	CreateVertexBufferForObject(object);
-	AddDebugObject(std::move(object));
+	AddDebugObject(scenario, std::move(object));
 }

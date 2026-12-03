@@ -83,6 +83,8 @@ public:
 	RID              m_sceneColorTexture  = RID::Invalid;
 	RID              m_sceneDepthTexture  = RID::Invalid;
 	RID              m_sceneNormalTexture = RID::Invalid;
+	RID              m_mainLightShadowMap = RID::Invalid;
+	
 	RID              m_pingTexture        = RID::Invalid;
 	RID              m_pongTexture        = RID::Invalid;
 	PostProcessChain m_postProcessChain;

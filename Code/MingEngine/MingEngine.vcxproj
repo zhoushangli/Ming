@@ -182,7 +182,6 @@
     <ClInclude Include="Editor\EditorCSharpBuildManager.hpp" />
     <ClCompile Include="Editor\EditorRunManager.cpp" />
     <ClInclude Include="Editor\EditorRunManager.hpp" />
-
     <ClCompile Include="Editor\EditorUndoRedo.cpp" />
     <ClCompile Include="Editor\UI\Popup\CreateNodePopup.cpp" />
     <ClCompile Include="Editor\UI\Popup\CreateFolderPopup.cpp" />
@@ -239,6 +238,9 @@
     <ClCompile Include="Engine\Input\InputSystem.cpp" />
     <ClCompile Include="Engine\Input\KeyboardState.cpp" />
     <ClCompile Include="Engine\Input\XboxController.cpp" />
+    <ClCompile Include="Engine\Render\RenderGraph.cpp" />
+    <ClCompile Include="Engine\Render\RenderPipeline.cpp" />
+    <ClCompile Include="Engine\Render\RenderPasses.cpp" />
     <ClCompile Include="Engine\Render\RenderBackend.cpp" />
     <ClCompile Include="Engine\Render\RenderTypes.cpp" />
     <ClCompile Include="Engine\Render\TextServer.cpp" />
@@ -250,7 +252,6 @@
     <ClCompile Include="Engine\Render\BitmapFont.cpp" />
     <ClCompile Include="Engine\Render\BuiltinShaders.cpp" />
     <ClCompile Include="Engine\Render\ConstantBuffer.cpp" />
-    <ClCompile Include="Engine\Render\D3D11RenderBackend.cpp" />
     <ClCompile Include="Engine\Render\DebugGizmos.cpp" />
     <ClCompile Include="Engine\Render\DebugObject.cpp" />
     <ClCompile Include="Engine\Render\IndexBuffer.cpp" />
@@ -456,6 +457,11 @@
     <ClInclude Include="Engine\Input\KeyboardState.hpp" />
     <ClInclude Include="Engine\Input\XboxController.hpp" />
     <ClInclude Include="Engine\Render\RenderPass.hpp" />
+    <ClInclude Include="Engine\Render\RenderGraph.hpp" />
+    <ClInclude Include="Engine\Render\RenderStorage.hpp" />
+    <ClInclude Include="Engine\Render\RenderFeature.hpp" />
+    <ClInclude Include="Engine\Render\RenderPipeline.hpp" />
+    <ClInclude Include="Engine\Render\RenderPasses.hpp" />
     <ClInclude Include="Engine\Render\RenderBackend.hpp" />
     <ClInclude Include="Engine\Render\RenderTypes.hpp" />
     <ClInclude Include="Engine\Render\TextServer.hpp" />
@@ -467,7 +473,6 @@
     <ClInclude Include="Engine\Render\BitmapFont.hpp" />
     <ClInclude Include="Engine\Render\BuiltinShaders.hpp" />
     <ClInclude Include="Engine\Render\ConstantBuffer.hpp" />
-    <ClInclude Include="Engine\Render\D3D11RenderBackend.hpp" />
     <ClInclude Include="Engine\Render\DebugGizmos.hpp" />
     <ClInclude Include="Engine\Render\DebugObject.hpp" />
     <ClInclude Include="Engine\Render\IndexBuffer.hpp" />

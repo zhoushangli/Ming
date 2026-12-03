@@ -1,19 +1,20 @@
-#include "MingEngine/Engine/Render/DebugObject.hpp"
+﻿#include "MingEngine/Engine/Render/DebugObject.hpp"
 
 #include "MingEngine/Core/Math/MathUtils.hpp"
 #include "MingEngine/Core/Render/VertexUtils.hpp"
-#include "MingEngine/Engine/Render/BitmapFont.hpp"
+#include "MingEngine/Engine/Application/Engine.hpp"
 #include "MingEngine/Engine/Render/BuiltinShaders.hpp"
 #include "MingEngine/Engine/Render/RenderServer.hpp"
-#include "MingEngine/Engine/Application/Engine.hpp"
-#include "MingEngine/Engine/Render/VertexBuffer.hpp"
+#include "MingEngine/Engine/Render/TextServer.hpp"
 
-using namespace Math;
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <utility>
 
 DebugObject::~DebugObject()
 {
-	delete vertexBuffer;
-	vertexBuffer = nullptr;
+	Release();
 }
 
 DebugObject::DebugObject(DebugObject&& other) noexcept
@@ -28,105 +29,52 @@ DebugObject& DebugObject::operator=(DebugObject&& other) noexcept
 		return *this;
 	}
 
-	delete vertexBuffer;
-	type              = other.type;
-	mode              = other.mode;
-	totalDuration     = other.totalDuration;
+	Release();
+	type = other.type;
+	mode = other.mode;
+	target = other.target;
+	totalDuration = other.totalDuration;
 	remainingDuration = other.remainingDuration;
-	startColor        = other.startColor;
-	endColor          = other.endColor;
-	start             = other.start;
-	end               = other.end;
-	center            = other.center;
-	radius            = other.radius;
-	transform         = other.transform;
-	text              = std::move(other.text);
-	textHeight        = other.textHeight;
-	alignment         = other.alignment;
-	screenBox         = other.screenBox;
-	verts             = std::move(other.verts);
-	vertexBuffer      = other.vertexBuffer;
-	m_texture         = other.m_texture;
-	m_shaderResource  = std::move(other.m_shaderResource);
-
-	other.vertexBuffer = nullptr;
-	other.m_texture    = RID::Invalid;
+	startColor = other.startColor;
+	endColor = other.endColor;
+	start = other.start;
+	end = other.end;
+	center = other.center;
+	radius = other.radius;
+	transform = other.transform;
+	text = std::move(other.text);
+	textHeight = other.textHeight;
+	alignment = other.alignment;
+	screenBox = other.screenBox;
+	verts = std::move(other.verts);
+	m_server = std::exchange(other.m_server, nullptr);
+	m_parts.swap(other.m_parts);
+	m_canvasItem = std::exchange(other.m_canvasItem, RID::Invalid);
+	m_lastColor = other.m_lastColor;
+	m_lastMessageLine = other.m_lastMessageLine;
+	m_prepared = std::exchange(other.m_prepared, false);
 	return *this;
 }
 
-void DebugObject::CreateVertexBuffer(RenderServer& server)
+void DebugObject::Release()
 {
-	if (verts.empty())
+	if (m_server != nullptr)
 	{
-		return;
+		for (RenderPart const& part : m_parts)
+		{
+			m_server->Instance3DFree(part.instance);
+		}
+
+		if (m_canvasItem.IsValid())
+		{
+			m_server->CanvasItemFree(m_canvasItem);
+		}
 	}
 
-	delete vertexBuffer;
-	unsigned int const size = static_cast<unsigned int>(verts.size() * sizeof(Vertex));
-	vertexBuffer            = server.CreateVertexBuffer(verts.data(), size, sizeof(Vertex));
-}
-
-DebugObject DebugObject::Clone(RenderServer& server) const
-{
-	DebugObject copy;
-	copy.type              = type;
-	copy.mode              = mode;
-	copy.totalDuration     = totalDuration;
-	copy.remainingDuration = remainingDuration;
-	copy.startColor        = startColor;
-	copy.endColor          = endColor;
-	copy.start             = start;
-	copy.end               = end;
-	copy.center            = center;
-	copy.radius            = radius;
-	copy.transform         = transform;
-	copy.text              = text;
-	copy.textHeight        = textHeight;
-	copy.alignment         = alignment;
-	copy.screenBox         = screenBox;
-	copy.verts             = verts;
-	copy.CreateVertexBuffer(server);
-	return copy;
-}
-
-void DebugObject::UploadVertices(RenderServer& server, std::vector<Vertex> const& vertices)
-{
-	if (vertices.empty())
-	{
-		return;
-	}
-
-	unsigned int const size = static_cast<unsigned int>(vertices.size() * sizeof(Vertex));
-	if (vertexBuffer == nullptr)
-	{
-		vertexBuffer = server.CreateVertexBuffer(size, sizeof(Vertex));
-	}
-	else if (vertexBuffer->GetSize() < size)
-	{
-		vertexBuffer->Resize(size);
-	}
-
-	server.CopyCPUToGPU(vertices.data(), size, vertexBuffer);
-}
-
-bool DebugObject::UsesUniformColor() const
-{
-	switch (type)
-	{
-	case DebugObjectType::WORLD_SPHERE:
-	case DebugObjectType::WORLD_WIRE_SPHERE:
-	case DebugObjectType::WORLD_CYLINDER:
-	case DebugObjectType::WORLD_WIRE_CYLINDER:
-	case DebugObjectType::WORLD_CAPSULE:
-	case DebugObjectType::WORLD_WIRE_CAPSULE:
-	case DebugObjectType::WORLD_ARROW:
-	case DebugObjectType::WORLD_WIRE_ARROW:
-	case DebugObjectType::WORLD_AABB:
-	case DebugObjectType::WORLD_WIRE_AABB:
-		return true;
-	default:
-		return false;
-	}
+	m_parts.clear();
+	m_canvasItem = RID::Invalid;
+	m_server = nullptr;
+	m_prepared = false;
 }
 
 Color DebugObject::GetCurrentColor() const
@@ -136,8 +84,8 @@ Color DebugObject::GetCurrentColor() const
 		return startColor;
 	}
 
-	float t = 1.f - remainingDuration / totalDuration;
-	return Interpolate(startColor, endColor, GetClamped(t, 0.f, 1.f));
+	float const t = Math::GetClamped(1.f - remainingDuration / totalDuration, 0.f, 1.f);
+	return Math::Interpolate(startColor, endColor, t);
 }
 
 bool DebugObject::IsScreenObject() const
@@ -145,89 +93,8 @@ bool DebugObject::IsScreenObject() const
 	return type == DebugObjectType::SCREEN_TEXT || type == DebugObjectType::MESSAGE;
 }
 
-void DebugObject::UpdateRenderData(RenderServer& server, BitmapFont* font, int messageLine)
+bool DebugObject::IsWireframe() const
 {
-	m_texture        = RID::Invalid;
-	m_shaderResource = IsScreenObject()
-						   ? server.GetBuiltinShaderResource("DefaultUI", BuiltinShaders::DefaultUI)
-						   : server.GetBuiltinShaderResource("DefaultUnlit", BuiltinShaders::DefaultUnlit);
-
-	if (UsesUniformColor())
-	{
-		std::vector<Vertex> coloredVerts = verts;
-		for (Vertex& vertex : coloredVerts)
-		{
-			vertex.m_color = GetCurrentColor();
-		}
-
-		UploadVertices(server, coloredVerts);
-		return;
-	}
-
-	if (type == DebugObjectType::WORLD_GRID)
-	{
-		return;
-	}
-
-	if (font == nullptr)
-	{
-		return;
-	}
-
-	std::vector<Vertex> textVerts;
-	textVerts.reserve(1024);
-	if (type == DebugObjectType::WORLD_TEXT)
-	{
-		font->AddVertsForText3DAtOriginXForward(textVerts, textHeight, text, GetCurrentColor(), 1.f, alignment);
-		TransformVertexArray3D(textVerts, transform);
-	}
-	else
-	{
-		AABB2 box = screenBox;
-		if (type == DebugObjectType::MESSAGE)
-		{
-			float const cellHeight = textHeight > 0.f ? textHeight : 20.f;
-			float const top        = (cellHeight + 2.f) * static_cast<float>(messageLine);
-			box                    = AABB2(Vector2(10.f, top), Vector2(1000.f, top + cellHeight));
-		}
-
-		// Reflect the UI box into BitmapFont's Y-up space, then reflect its vertices back.
-		// e.g. UI Y bounds [10,30] become font Y bounds [-30,-10]
-		AABB2 const fontBox(Vector2(box.m_mins.x, -box.m_maxs.y), Vector2(box.m_maxs.x, -box.m_mins.y));
-		font->AddVertsForTextInBox2D(
-			textVerts,
-			text,
-			fontBox,
-			textHeight > 0.f ? textHeight : 20.f,
-			GetCurrentColor(),
-			1.f,
-			Vector2(alignment.x, 1.f - alignment.y),
-			TextBoxMode::SHRINK_TO_FIT);
-		for (Vertex& vertex : textVerts)
-		{
-			vertex.m_position.y = -vertex.m_position.y;
-		}
-	}
-
-	m_texture = font->GetTexture();
-	UploadVertices(server, textVerts);
-}
-
-RenderRequest DebugObject::SubmitRenderRequest() const
-{
-	RenderRequest request;
-	MaterialData material;
-	ShaderConfig config;
-	request.m_pass           = IsScreenObject() ? RenderRequestPass::UI : RenderRequestPass::Opaque;
-	request.m_modelToWorld   = Matrix4x4::Identity;
-	material.m_tint           = Color::White;
-	request.m_vertexBuffer   = vertexBuffer;
-	request.m_indexBuffer    = nullptr;
-	config.m_blendMode      = BlendMode::ALPHA;
-	config.m_depthMode      = IsScreenObject() ? DepthMode::READ_ONLY_ALWAYS
-												: (mode == DebugRenderMode::USE_DEPTH ? DepthMode::READ_WRITE_LESS_EQUAL
-																					  : DepthMode::DISABLED);
-	config.m_rasterizerMode = RasterizerMode::SOLID_CULL_NONE;
 	switch (type)
 	{
 	case DebugObjectType::WORLD_WIRE_SPHERE:
@@ -235,18 +102,216 @@ RenderRequest DebugObject::SubmitRenderRequest() const
 	case DebugObjectType::WORLD_WIRE_CAPSULE:
 	case DebugObjectType::WORLD_WIRE_ARROW:
 	case DebugObjectType::WORLD_WIRE_AABB:
-		config.m_rasterizerMode = RasterizerMode::WIREFRAME_CULL_NONE;
-		break;
+		return true;
 	default:
-		break;
+		return false;
+	}
+}
+
+void DebugObject::AddMesh(std::vector<Vertex> const& vertices, Ref<TextureResource> const& texture)
+{
+	if (vertices.empty())
+	{
+		return;
 	}
 
-	bool screen = IsScreenObject();
-	auto shader = g_engine->m_renderServer->GetBuiltinShaderResource(screen ? "DebugUI" : "DebugUnlit",
-		screen ? BuiltinShaders::DefaultUI : BuiltinShaders::DefaultUnlit, config);
-	material.m_shader = shader->GetShaderRID();
-	material.m_textures.push_back({0, m_texture, m_texture.IsValid() ? SamplerMode::BILINEAR_CLAMP : SamplerMode::POINT_CLAMP});
-	request.m_material = g_engine->m_renderServer->MaterialCreateTransient(material);
+	auto mesh = CreateRef<MeshResource>();
+	mesh->m_vertexStride = sizeof(Vertex);
+	mesh->m_vertexCount = static_cast<uint32_t>(vertices.size());
+	mesh->m_vertices.resize(vertices.size() * sizeof(Vertex));
+	std::memcpy(mesh->m_vertices.data(), vertices.data(), mesh->m_vertices.size());
+	mesh->m_indexCount = mesh->m_vertexCount;
+	mesh->m_indices.resize(vertices.size() * sizeof(uint32_t));
+	for (uint32_t index = 0; index < mesh->m_indexCount; ++index)
+	{
+		std::memcpy(mesh->m_indices.data() + index * sizeof(uint32_t), &index, sizeof(uint32_t));
+	}
 
-	return request;
+	mesh->InitGPUResources();
+
+	int const count = mode == DebugRenderMode::X_RAY ? 2 : 1;
+	for (int index = 0; index < count; ++index)
+	{
+		bool const throughGeometry = mode == DebugRenderMode::X_RAY && index == 0;
+		ShaderConfig config;
+		config.m_blendMode = BlendMode::ALPHA;
+		config.m_depthMode = mode == DebugRenderMode::ALWAYS || throughGeometry
+			? DepthMode::DISABLED : DepthMode::READ_ONLY_LESS_EQUAL;
+		config.m_rasterizerMode = IsWireframe() ? RasterizerMode::WIREFRAME_CULL_NONE : RasterizerMode::SOLID_CULL_NONE;
+		auto material = CreateRef<ShaderMaterial>();
+		material->SetShaderResource(m_server->GetBuiltinShaderResource("DebugUnlit", BuiltinShaders::DefaultUnlit, config));
+		if (texture.IsValid())
+		{
+			material->SetShaderParameter("diffuse_texture", Variant::FromRef(texture.Get()));
+		}
+
+		RID const instance = m_server->Instance3DCreate();
+		m_server->Instance3DSetBase(instance, mesh->GetMeshRID());
+		m_server->Instance3DSetMaterialOverride(instance, material);
+		m_server->Instance3DSetScenario(instance, target);
+		m_server->Instance3DSetRenderPass(instance, RenderRequestPass::Transparent);
+		m_server->Instance3DSetRenderPriority(instance, throughGeometry ? 0 : 1);
+		m_parts.push_back({mesh, material, instance, throughGeometry});
+	}
+}
+
+void DebugObject::SetVisible(bool visible)
+{
+	if (m_server == nullptr)
+	{
+		return;
+	}
+
+	for (RenderPart const& part : m_parts)
+	{
+		m_server->Instance3DSetVisible(part.instance, visible);
+	}
+
+	if (m_canvasItem.IsValid())
+	{
+		m_server->CanvasItemSetVisible(m_canvasItem, visible);
+	}
+}
+
+void DebugObject::BuildText(RID font, int messageLine)
+{
+	TextServer* textServer = g_engine != nullptr ? g_engine->m_textServer : nullptr;
+	if (textServer == nullptr || !font.IsValid() || textHeight <= 0.f)
+	{
+		return;
+	}
+
+	bool const screen = IsScreenObject();
+	int const fontSize = screen ? std::max(1, static_cast<int>(std::ceil(textHeight))) : 48;
+	auto const lines = textServer->GetTextLines(font, String(text), static_cast<float>(fontSize), 0.f, AutowrapMode::Off);
+	float width = 0.f;
+	float height = 0.f;
+	for (TextLine const& line : lines)
+	{
+		width = std::max(width, line.m_width);
+		height += std::abs(line.m_config.m_ascent) + std::abs(line.m_config.m_descent);
+	}
+
+	if (height <= 0.f)
+	{
+		return;
+	}
+
+	AABB2 box = screenBox;
+	if (type == DebugObjectType::MESSAGE)
+	{
+		float const top = (textHeight + 2.f) * static_cast<float>(messageLine);
+		box = AABB2(Vector2(10.f, top), Vector2(1000.f, top + textHeight));
+	}
+
+	float scale = textHeight / fontSize;
+	if (screen)
+	{
+		scale = std::min(scale, std::max(0.f, box.GetHeight()) / height);
+		if (width > 0.f)
+		{
+			scale = std::min(scale, std::max(0.f, box.GetWidth()) / width);
+		}
+	}
+
+	Vector2 const dimensions(width * scale, height * scale);
+	Vector2 const origin = screen ? box.m_mins + (box.m_maxs - box.m_mins - dimensions) * alignment
+		: Vector2(-dimensions.x * alignment.x, -dimensions.y * (1.f - alignment.y));
+	float y = 0.f;
+	for (TextLine const& line : lines)
+	{
+		for (TextLineGlyph const& glyph : line.m_glyphs)
+		{
+			GlyphTexture const* texture = textServer->GetOrCreateGlyphTexture(font, glyph.m_glyphIndex, fontSize);
+			if (texture == nullptr || !texture->m_texture.IsValid())
+			{
+				continue;
+			}
+
+			GlyphImage const& bitmap = texture->m_bitmap;
+			Vector2 const position = origin + Vector2(glyph.m_posX + bitmap.m_offsetX,
+				y + line.m_config.m_ascent + bitmap.m_offsetY) * scale;
+			Vector2 const size = Vector2(static_cast<float>(bitmap.m_width), static_cast<float>(bitmap.m_height)) * scale;
+			if (screen)
+			{
+				m_server->CanvasItemAddTextureRect(m_canvasItem, texture->m_texture->GetTextureRID(),
+					Rect2{position, size}, false, GetCurrentColor());
+			}
+			else
+			{
+				auto point = [&](float x, float top)
+				{
+					return transform.TransformPosition3D(Vector3(0.f, x, -top));
+				};
+				Vector3 const a = point(position.x, position.y);
+				Vector3 const b = point(position.x + size.x, position.y);
+				Vector3 const c = point(position.x + size.x, position.y + size.y);
+				Vector3 const d = point(position.x, position.y + size.y);
+				std::vector<Vertex> vertices = {
+					Vertex(a, Color::White, Vector2(0.f, 0.f)), Vertex(b, Color::White, Vector2(1.f, 0.f)),
+					Vertex(c, Color::White, Vector2(1.f, 1.f)), Vertex(a, Color::White, Vector2(0.f, 0.f)),
+					Vertex(c, Color::White, Vector2(1.f, 1.f)), Vertex(d, Color::White, Vector2(0.f, 1.f))};
+				AddMesh(vertices, texture->m_texture);
+			}
+		}
+
+		y += std::abs(line.m_config.m_ascent) + std::abs(line.m_config.m_descent);
+	}
+}
+
+void DebugObject::UpdateRenderData(RenderServer& server, RID font, RID layer, int messageLine, bool visible)
+{
+	m_server = &server;
+	Color const color = GetCurrentColor();
+	if (IsScreenObject())
+	{
+		if (!m_canvasItem.IsValid())
+		{
+			m_canvasItem = server.CanvasItemCreate();
+			server.CanvasItemSetViewport(m_canvasItem, target);
+			server.CanvasLayerAddChild(layer, m_canvasItem);
+			server.CanvasItemSetTextureFilter(m_canvasItem, TextureFilter::Linear);
+		}
+
+		if (!m_prepared || !(color == m_lastColor) || messageLine != m_lastMessageLine)
+		{
+			server.CanvasItemClear(m_canvasItem);
+			BuildText(font, messageLine);
+		}
+	}
+	else if (!m_prepared)
+	{
+		if (type == DebugObjectType::WORLD_TEXT)
+		{
+			BuildText(font, messageLine);
+		}
+		else
+		{
+			if (type != DebugObjectType::WORLD_GRID)
+			{
+				for (Vertex& vertex : verts)
+				{
+					vertex.m_color = Color::White;
+				}
+			}
+
+			AddMesh(verts);
+		}
+	}
+
+	for (RenderPart& part : m_parts)
+	{
+		Color tint = color;
+		if (part.throughGeometry)
+		{
+			tint.a *= 0.35f;
+		}
+
+		part.material->SetShaderParameter("tint", tint);
+	}
+
+	SetVisible(visible);
+	m_lastColor = color;
+	m_lastMessageLine = messageLine;
+	m_prepared = true;
 }

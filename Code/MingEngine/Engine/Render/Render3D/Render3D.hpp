@@ -19,7 +19,6 @@ public:
 	Render3D& operator=(Render3D const&) = delete;
 
 	void Render(ViewportData* viewport, CameraData const& camera);
-	void RenderOverlay(ViewportData const* viewport, CameraData const& camera);
 
 private:
 	// void RenderPostProcess(ViewportData* viewport, Projection const& projection);

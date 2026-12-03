@@ -15,6 +15,9 @@
 #include "MingEngine/Scene/Resource/MaterialResource.hpp"
 #include "MingEngine/Scene/Resource/TextureResource.hpp"
 
+#include "MingEngine/Engine/Render/Projection.hpp"
+
+#include <optional>
 #include <array>
 #include <vector>
 
@@ -90,11 +93,19 @@ struct MaterialData
 	std::vector<MaterialTextureBinding> m_textures;
 };
 
+// Supplies the Canvas image independently of material parameters; an invalid RID uses white.
+// e.g. a text rectangle supplies its glyph texture, while a solid rectangle uses RID::Invalid.
+struct CanvasDrawData
+{
+	RID         m_diffuseTexture = RID::Invalid;
+	SamplerMode m_samplerMode    = SamplerMode::POINT_CLAMP;
+};
+
 struct RenderRequest
 {
 public:
-	// One VisualizeInstance produces at most one request.
 	// A missing vertex buffer represents an intentionally empty request.
+	// e.g. an invisible Instance3D returns a request for which IsValid() is false.
 	bool IsValid() const { return m_vertexBuffer != nullptr; }
 
 public:
@@ -106,7 +117,7 @@ public:
 	VertexBuffer*                       m_vertexBuffer = nullptr;
 	IndexBuffer*                        m_indexBuffer  = nullptr;
 	RID                                 m_material     = RID::Invalid;
-	std::vector<MaterialTextureBinding> m_textureOverrides;
+	std::optional<CanvasDrawData>        m_canvas;
 };
 
 // One registered GPU buffer the RenderServer owns, addressed by a VertexBuffer RID.
@@ -167,4 +178,25 @@ public:
 	Viewport2DData m_render2D;
 	Viewport3DData m_render3D;
 	RenderRequestArray m_renderRequests;
+};
+
+class RenderServer;
+class RenderBackend;
+
+struct RenderFrameData
+{
+	ViewportData::RenderRequestArray const* m_renderRequests = nullptr;
+	RID m_copyShader = RID::Invalid;
+	RID m_shadowCastShader = RID::Invalid;
+	RID m_defaultWhite = RID::Invalid;
+	RID m_defaultNormal = RID::Invalid;
+
+	RID m_sceneColor = RID::Invalid;
+	RID m_sceneDepth = RID::Invalid;
+	RID m_sceneNormal = RID::Invalid;
+	RID m_output = RID::Invalid;
+
+	Matrix4x4 m_mainLightTransform = Matrix4x4::Identity;
+	RID m_mainLightShadowMap = RID::Invalid;
+	bool m_hasMainLight = false;
 };
